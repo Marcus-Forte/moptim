@@ -53,10 +53,6 @@ class ConsoleLoggingObserver : public IOptimizerObserver<T> {
  private:
   static const char* toString(Phase phase) {
     switch (phase) {
-      case Phase::LINEAR_SYSTEM:
-        return "LINEAR_SYSTEM";
-      case Phase::TRIAL:
-        return "TRIAL";
       case Phase::ACCEPTED:
         return "ACCEPTED";
       case Phase::REJECTED:

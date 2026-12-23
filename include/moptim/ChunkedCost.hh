@@ -53,8 +53,7 @@ class FusedCost;
  * and the results are those of the copies, bit for bit.
  *
  * Only the built-in losses (LossFunction::descriptor() other than Custom) are evaluated.
- * submitCost() and submitLinearSystem() start an evaluation without waiting for it; wait() completes it and
- * writes the results. Not thread-safe: one evaluation at a time per cost.
+ * Not thread-safe: one evaluation at a time per cost.
  */
 template <class Model, class T, class Policy>
   requires ResidualModel<Model, T>
@@ -63,63 +62,20 @@ class ChunkedCost : public ICost<T> {
   using MatrixT = Eigen::Matrix<T, Eigen::Dynamic, Eigen::Dynamic>;
   using VectorT = Eigen::Matrix<T, Eigen::Dynamic, 1>;
 
-  ~ChunkedCost() override {
-    // A submitted evaluation is completed before the buffers it reads go.
-    try {
-      wait();
-    } catch (...) {  // NOLINT: nowhere to report it from a destructor
-    }
-    destroyModels();
-  }
+  ~ChunkedCost() override { destroyModels(); }
 
   T computeCost(const T* x) final {
-    wait();
-    T cost{0};
     if (num_elements_ != 0) {
       launch<false>(x);
-      reduce(Pending{Pending::Kind::Cost, nullptr, nullptr, &cost});
     }
-    return cost;
+    return reduce<false>(nullptr, nullptr);
   }
 
   void computeLinearSystem(const T* x, T* JTJ, T* JTb, T& cost) final {
-    submitLinearSystem(x, JTJ, JTb, &cost);
-    wait();
-  }
-
-  /// Starts a cost-only evaluation and returns; wait() writes `cost`. A pending
-  /// evaluation is completed first.
-  void submitCost(const T* x, T* cost) final {
-    wait();
-    if (num_elements_ == 0) {
-      *cost = T{0};
-      return;
+    if (num_elements_ != 0) {
+      launch<true>(x);
     }
-    launch<false>(x);
-    pending_ = Pending{Pending::Kind::Cost, nullptr, nullptr, cost};
-  }
-
-  void submitLinearSystem(const T* x, T* JTJ, T* JTb, T* cost) final {
-    wait();
-    if (num_elements_ == 0) {
-      std::fill_n(JTJ, tangent_dim_ * tangent_dim_, T{0});
-      std::fill_n(JTb, tangent_dim_, T{0});
-      *cost = T{0};
-      return;
-    }
-    launch<true>(x);
-    pending_ = Pending{Pending::Kind::LinearSystem, JTJ, JTb, cost};
-  }
-
-  /// Completes the outstanding evaluation: waits for the partitions to finish and adds the partial results, in
-  /// partition order, into the outputs given to submit*().
-  void wait() final {
-    if (pending_.kind == Pending::Kind::None) {
-      return;
-    }
-    const Pending pending = pending_;
-    pending_.kind = Pending::Kind::None;
-    reduce(pending);
+    cost = reduce<true>(JTJ, JTb);
   }
 
   /**
@@ -134,7 +90,6 @@ class ChunkedCost : public ICost<T> {
    *   cost evaluates the built-in losses only.
    */
   void setLossFunction(std::shared_ptr<LossFunction<T>> loss) {
-    wait();
     if (loss && loss->descriptor().kind == LossKind::Custom) {
       throw std::invalid_argument(
           "moptim: the costs support the built-in losses only "
@@ -151,7 +106,6 @@ class ChunkedCost : public ICost<T> {
    */
   void setWeights(const std::vector<T>& weights) {
     assert(weights.empty() || weights.size() == num_elements_);
-    wait();
     information_factors_.reset();
     weights_.reset();
     if (!weights.empty()) {
@@ -170,7 +124,6 @@ class ChunkedCost : public ICost<T> {
    */
   void setInformation(const std::vector<MatrixT>& information) {
     assert(information.empty() || information.size() == num_elements_);
-    wait();
     weights_.reset();
     information_factors_.reset();
     if (information.empty()) {
@@ -197,10 +150,9 @@ class ChunkedCost : public ICost<T> {
    *
    * The per-element noise model (setWeights(), setInformation()) belongs to the old elements and is
    * removed; set it again for the new ones. The arrays are read as they are at each evaluation, so they
-   * must stay valid while the cost uses them. A pending evaluation is completed first.
+   * must stay valid while the cost uses them.
    */
   void setData(const T* input, const T* observations, size_t num_elements) {
-    wait();
     weights_.reset();
     information_factors_.reset();
     num_elements_ = num_elements;
@@ -223,10 +175,9 @@ class ChunkedCost : public ICost<T> {
    * @brief Replaces the model for the next evaluations, as if the cost had been built with `model`.
    *
    * The models are rebuilt in place from `model` (all the evaluation-point copies of
-   * a numerical cost too), without reallocating. A pending evaluation is completed first.
+   * a numerical cost too), without reallocating.
    */
   void setModel(Model model) {
-    wait();
     if (models_ == nullptr) {
       pending_model_.emplace(std::move(model));
       return;
@@ -461,7 +412,7 @@ class ChunkedCost : public ICost<T> {
     });
   }
 
-  /// Sets the model's state to `x` and processes the partitions of an evaluation (wait() adds up its
+  /// Sets the model's state to `x` and processes the partitions of an evaluation (reduce() adds up its
   /// partials). One worker runs inline on the calling thread; several run on the context's oneTBB arena and
   /// claim the partitions through the counter. Either way the same slots are written.
   template <bool kLinearSystem>
@@ -498,23 +449,15 @@ class ChunkedCost : public ICost<T> {
     Model* models = nullptr;
   };
 
-  /// Prepares an evaluation that a FusedCost dispatches on `width` workers (at least chunkedWidth()),
-  /// and records it as pending with its outputs (`JTJ`/`JTb` unused for a cost-only evaluation). Returns
-  /// false, with the outputs written, when there is nothing to evaluate (no elements).
+  /// Prepares an evaluation that a FusedCost dispatches on `width` workers (at least chunkedWidth()).
+  /// Returns false when there is nothing to evaluate (no elements). Either way reduce() gives the result.
   template <bool kLinearSystem>
-  bool prepareFused(const T* x, size_t width, T* JTJ, T* JTb, T* cost) {
-    wait();
+  bool prepareFused(const T* x, size_t width) {
     if (num_elements_ == 0) {
-      if constexpr (kLinearSystem) {
-        std::fill_n(JTJ, tangent_dim_ * tangent_dim_, T{0});
-        std::fill_n(JTb, tangent_dim_, T{0});
-      }
-      *cost = T{0};
       return false;
     }
     prepare<kLinearSystem>(x, std::max(width, chunkedWidth<kLinearSystem>()));
     *counter_ = 0;
-    pending_ = Pending{kLinearSystem ? Pending::Kind::LinearSystem : Pending::Kind::Cost, JTJ, JTb, cost};
     return true;
   }
 
@@ -535,61 +478,41 @@ class ChunkedCost : public ICost<T> {
     });
   }
 
-  /// The evaluation that was submitted and not yet completed by wait(), and where its results go.
-  struct Pending {
-    enum class Kind { None, Cost, LinearSystem };
-    Kind kind = Kind::None;
-    T* JTJ = nullptr;
-    T* JTb = nullptr;
-    T* cost = nullptr;
-  };
-
-  /// Adds the partial results of a completed evaluation, in partition order, into its outputs.
-  void reduce(const Pending& pending) {
-    reducePartials(partials_.get(), partitioning_.num_partitions, partial_stride_, active_param_dim_, tangent_dim_,
-                   pending.kind == Pending::Kind::LinearSystem, pending.JTJ, pending.JTb, pending.cost);
-  }
-
-  /// The reduction of `count` partial slots of `stride` entries, in slot order: the cost, and for a linear
-  /// system JTb and both triangles of JTJ (`tangent_dim` square, zero outside the leading `params` block).
-  static void reducePartials(const T* partials, size_t count, size_t stride, size_t params, size_t tangent_dim,
-                             bool linear_system, T* JTJ, T* JTb, T* cost_out) {
+  /// Adds the partial results of the last evaluation, in partition order, and returns the cost. For a linear
+  /// system it also writes JTb and both triangles of JTJ (`tangent_dim_` square, zero outside the leading
+  /// `active_param_dim_` block). Everything is zero without elements.
+  template <bool kLinearSystem>
+  T reduce(T* JTJ, T* JTb) const {
+    if constexpr (kLinearSystem) {
+      std::fill_n(JTJ, tangent_dim_ * tangent_dim_, T{0});
+      std::fill_n(JTb, tangent_dim_, T{0});
+    }
+    const size_t params = active_param_dim_;
     T cost{0};
-    if (!linear_system) {
-      for (size_t partition = 0; partition < count; ++partition) {
-        cost += partials[partition * stride];
-      }
-      *cost_out = cost;
-      return;
-    }
-    for (size_t i = 0; i < tangent_dim * tangent_dim; ++i) {
-      JTJ[i] = T{0};
-    }
-    for (size_t i = 0; i < tangent_dim; ++i) {
-      JTb[i] = T{0};
-    }
-    // Only the leading `params` block is populated; the trailing rows/columns (tangent dimensions this
-    // cost does not depend on) stay zero. The partials hold the lower triangle.
-    for (size_t partition = 0; partition < count; ++partition) {
-      const T* partial = partials + partition * stride;
+    // The partials hold the lower triangle of the leading `params` block.
+    for (size_t partition = 0; partition < partitioning_.num_partitions; ++partition) {
+      const T* partial = partials_.get() + partition * partial_stride_;
       cost += partial[0];
-      for (size_t a = 0; a < params; ++a) {
-        JTb[a] += partial[1 + a];
-        for (size_t b = a; b < params; ++b) {
-          JTJ[b + a * tangent_dim] += partial[1 + params + b + a * params];
+      if constexpr (kLinearSystem) {
+        for (size_t a = 0; a < params; ++a) {
+          JTb[a] += partial[1 + a];
+          for (size_t b = a; b < params; ++b) {
+            JTJ[b + a * tangent_dim_] += partial[1 + params + b + a * params];
+          }
         }
       }
     }
-    for (size_t a = 0; a < params; ++a) {
-      for (size_t b = a + 1; b < params; ++b) {
-        JTJ[a + b * tangent_dim] = JTJ[b + a * tangent_dim];
+    if constexpr (kLinearSystem) {
+      for (size_t a = 0; a < params; ++a) {
+        for (size_t b = a + 1; b < params; ++b) {
+          JTJ[a + b * tangent_dim_] = JTJ[b + a * tangent_dim_];
+        }
       }
     }
-    *cost_out = cost;
+    return cost;
   }
 
   std::shared_ptr<ExecutionContext> context_;
-  Pending pending_;
   std::optional<Model> pending_model_;  ///< Until the first evaluation moves it into its storage.
   const size_t model_count_;            ///< 1 + kPointsPerParam * active_param_dim.
   Model* models_ = nullptr;             ///< In model_storage_, constructed lazily, destroyed by ~ChunkedCost().

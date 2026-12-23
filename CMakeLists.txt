@@ -35,8 +35,7 @@ add_library(moptim
   src/EigenSolver.cc
   src/ExecutionContext.cc
   src/GaussNewton.cc
-  src/LevenbergMarquardt.cc
-  src/NormalEquations.cc)
+  src/LevenbergMarquardt.cc)
 
 if(MOPTIM_WITH_TBB AND TARGET TBB::tbb)
   target_link_libraries(moptim PRIVATE TBB::tbb)

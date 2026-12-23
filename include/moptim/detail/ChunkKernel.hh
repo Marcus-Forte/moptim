@@ -246,7 +246,7 @@ T robustifyChunk(const EvaluationArgs<T>& args, size_t first, size_t count, T* r
 template <class T>
 [[gnu::noinline]] void accumulateChunk(const T* jacobian, size_t jacobian_stride, const T* residuals, size_t rows,
                                        size_t cols, T* hessian, T* gradient) {
-  accumulateNormalEquationsRaw<T>(jacobian, static_cast<Index>(jacobian_stride), residuals, static_cast<Index>(rows),
+  accumulateNormalEquations<T>(jacobian, static_cast<Index>(jacobian_stride), residuals, static_cast<Index>(rows),
                                   static_cast<Index>(cols), hessian, static_cast<Index>(cols), gradient);
 }
 

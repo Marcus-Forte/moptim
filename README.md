@@ -414,20 +414,6 @@ needs more partitions or scratch than before. The results are those of a cost bu
 bit for bit. `setData()` removes the per-element noise model (`setWeights()` / `setInformation()`): set it again for
 the new elements. The arrays are read at each evaluation, so they must stay valid while the cost uses them. A `FusedCost` sees its costs' new data and models.
 
-## Asynchronous evaluation
-
-`ICost` has `submitLinearSystem(x, JTJ, JTb, &cost)`, `submitCost(x, &cost)` and `wait()` next to the synchronous
-`computeLinearSystem()` / `computeCost()`. A submit reads `x` and starts the evaluation; the outputs are valid after
-`wait()`, which also adds the partial results. The defaults call the synchronous functions, so a user subclass of
-`ICost` needs no change. A cost has at most one evaluation in flight: any call (compute or submit) on a cost with
-one pending completes it first. The optimizers submit every cost before waiting for the first and add the
-results in the order of the costs, so they give the same bits as evaluating the costs one after the other.
-
-**Nothing overlaps**: the evaluation runs inside the submit call (on the calling thread, or on the arena with the
-calling thread taking part, and it returns when all partitions are done), and `wait()` only adds up the partials (0.5 to
-2.5 microseconds). The API is there so that an `ICost` with truly asynchronous work can use it, and so that the
-optimizers' submit-all, wait-all structure is already in place.
-
 ## Observability
 
 The optimizer produces structured telemetry and never formats or writes logs

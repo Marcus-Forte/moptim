@@ -41,7 +41,7 @@ add_executable(test_moptim
   test_tu_models.cc
   test_tu_models_a.cc
   test_tu_models_b.cc
-  test_async.cc
+  test_speculative.cc
   test_fused_cost.cc
   test_execution_context.cc
 )

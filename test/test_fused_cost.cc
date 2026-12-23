@@ -164,15 +164,6 @@ TEST(FusedCost, LinearSystemAndCostEqualTheSumOfItsCostsInOneLaunch) {
   EXPECT_TRUE(sameBits(cost, expected_cost));
   // The linear system's cost is the cost: speculative LM relies on it.
   EXPECT_TRUE(sameBits(cost, got.cost));
-
-  // submit / wait, twice in a row (the second submit completes the first).
-  System async1, async2;
-  fused->submitLinearSystem(kX, async1.jtj.data(), async1.jtb.data(), &async1.cost);
-  fused->submitLinearSystem(kX, async2.jtj.data(), async2.jtb.data(), &async2.cost);
-  fused->wait();
-  EXPECT_TRUE(sameBits(async1.jtj, expected.jtj));
-  EXPECT_TRUE(sameBits(async2.jtj, expected.jtj));
-  EXPECT_TRUE(sameBits(async2.cost, expected.cost));
 }
 
 TEST(FusedCost, OptimizerMatchesTheSeparateCostsWithFewerLaunches) {

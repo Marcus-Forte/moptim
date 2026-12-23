@@ -1,7 +1,6 @@
 #pragma once
 
-// Normal-equation accumulation routines: no Eigen, no exceptions, no virtuals, raw pointers with explicit strides
-// (see src/NormalEquations.cc for the Eigen entry point).
+// Normal-equation accumulation routines: no Eigen, no exceptions, no virtuals, raw pointers with explicit strides.
 //
 // Everything is `H += J^T J` (lower triangle only) and `g += J^T r`, with J column-major.
 #include <cstddef>
@@ -215,7 +214,7 @@ void accumulateByDotProducts(const T* jacobian, Index stride, const T* residuals
  * fused routine handles up to kMaxFusedCols columns; more columns take dot products.
  */
 template <class T>
-void accumulateNormalEquationsRaw(const T* jacobian, Index stride, const T* residuals, Index rows, Index cols,
+void accumulateNormalEquations(const T* jacobian, Index stride, const T* residuals, Index rows, Index cols,
                                   T* hessian, Index hessian_stride, T* gradient) {
   const bool fused = dispatchFused<T>(std::make_index_sequence<kMaxFusedCols>{}, cols, jacobian, stride, residuals,
                                       rows, hessian, hessian_stride, gradient);
