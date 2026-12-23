@@ -23,16 +23,16 @@ class HostExecutor {
  public:
   explicit HostExecutor(size_t threads) : arena_(static_cast<int>(threads)) { arena_.initialize(); }
 
-  void run(size_t groups, void (*function)(void*, size_t), void* data) {
+  void run(size_t tasks, void (*function)(void*, size_t), void* data) {
     // One task per worker (grain 1, simple partitioner): the workers claim partitions
     // dynamically, so what each does does not matter for the result, but each must get a task of its own
     // or an idle thread would find a sibling's whole share already claimed.
     arena_.execute([&] {
       tbb::parallel_for(
-          tbb::blocked_range<size_t>(0, groups, 1),
+          tbb::blocked_range<size_t>(0, tasks, 1),
           [&](const tbb::blocked_range<size_t>& range) {
-            for (size_t group = range.begin(); group != range.end(); ++group) {
-              function(data, group);
+            for (size_t task = range.begin(); task != range.end(); ++task) {
+              function(data, task);
             }
           },
           tbb::simple_partitioner());
@@ -99,24 +99,24 @@ size_t ExecutionContext::launchWidth(size_t partitions, LaunchWork work) const {
   if (partitions < minimum) {
     return 1;
   }
-  constexpr size_t kPartitionsPerWorkItem = 2;
+  constexpr size_t kPartitionsPerWorker = 2;
   return std::max<size_t>(
-      1, std::min(resolvedThreads(), (partitions + kPartitionsPerWorkItem - 1) / kPartitionsPerWorkItem));
+      1, std::min(resolvedThreads(), (partitions + kPartitionsPerWorker - 1) / kPartitionsPerWorker));
 #else
   (void)work;
   return 1;
 #endif
 }
 
-void ExecutionContext::runOnHost(size_t groups, void (*function)(void*, size_t), void* data) {
+void ExecutionContext::runOnHost(size_t tasks, void (*function)(void*, size_t), void* data) {
 #if MOPTIM_HAS_TBB
-  if (groups > 1 && executor_) {
-    executor_->run(groups, function, data);
+  if (tasks > 1 && executor_) {
+    executor_->run(tasks, function, data);
     return;
   }
 #endif
-  for (size_t group = 0; group < groups; ++group) {
-    function(data, group);
+  for (size_t task = 0; task < tasks; ++task) {
+    function(data, task);
   }
 }
 

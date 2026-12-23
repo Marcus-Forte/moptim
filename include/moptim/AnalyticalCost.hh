@@ -36,7 +36,7 @@ struct AnalyticalJacobian {
   /// there for why the dimension is a template parameter, and evaluateResiduals() for why `transposed`
   /// and `jacobian` are declared `__restrict__` and the loop is kept out of line.
   template <class ModelPtr>
-  static void evaluateJacobian(ModelPtr models, const KernelArgs<T>& args, size_t first, size_t count,
+  static void evaluateJacobian(ModelPtr models, const EvaluationArgs<T>& args, size_t first, size_t count,
                                const T* residuals, T* __restrict__ transposed, T* __restrict__ jacobian,
                                size_t jacobian_stride) {
     switch (args.observation_dim) {
@@ -61,7 +61,7 @@ struct AnalyticalJacobian {
   /// compiled). The call of the model is forced inline: left to the heuristics, the compiler keeps the
   /// model's code out of the loop and the scatter then reloads everything the model stored.
   template <size_t kDim, class ModelPtr>
-  [[gnu::noinline]] static void evaluateJacobianOfDim(ModelPtr models, const KernelArgs<T>& args, size_t first,
+  [[gnu::noinline]] static void evaluateJacobianOfDim(ModelPtr models, const EvaluationArgs<T>& args, size_t first,
                                                       size_t count, const T* /*residuals*/, T* __restrict__ transposed,
                                                       T* __restrict__ jacobian, size_t jacobian_stride) {
     auto& model = *models;

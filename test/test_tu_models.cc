@@ -5,7 +5,7 @@ void checkTuModelsB();
 
 // Both orders, and repeated, so that a template instantiation mixed up between the units would show whichever way it
 // resolves.
-TEST(KernelNames, SameNamedModelsInTwoTranslationUnits) {
+TEST(TranslationUnits, SameNamedModelsInTwoTranslationUnits) {
   checkTuModelsA();
   checkTuModelsB();
   checkTuModelsB();

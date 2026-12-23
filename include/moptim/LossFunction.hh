@@ -30,7 +30,7 @@ struct LossDescriptor {
 namespace detail {
 
 /// The formula of one built-in loss, selected at compile time. The built-ins' evaluate() call it
-/// directly (no switch on a descriptor in the hot loops of the costs); evaluateLoss() dispatches to it.
+/// directly; the costs go through evaluateLoss(), which switches on the descriptor for each element.
 template <LossKind Kind, class T>
 inline void evaluateKnownLoss(T p0, T p1, T squared_norm, T out[3]) {
   if constexpr (Kind == LossKind::Trivial) {
@@ -110,8 +110,8 @@ void evaluateLoss(const LossDescriptor<T>& descriptor, T squared_norm, T out[3])
  * jacobian rows are scaled by sqrt(rho'(s)), and rho(s) is accumulated as the
  * cost contribution of that element instead of the raw s. This is the same
  * scheme used by e.g. KISS-ICP's Geman-McClure weighting. rho''(s) is
- * reported for completeness / potential second-order corrections but is not
- * used by the CPU costs at this time.
+ * reported for completeness / potential second-order corrections; the costs do
+ * not use it.
  */
 template <class T>
 class LossFunction {

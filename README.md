@@ -319,7 +319,7 @@ consumer to be instantiated in the library.
   per tangent dimension. For a pose with `plus(T, delta) = Exp(delta) * T` that is the derivative
   with respect to a left increment; a Jacobian taken for a right increment is silently wrong.
 - **Numerical costs** evaluate the residuals at `plus(x, ±h e_p)` for every active tangent
-  dimension `p` (computed on the host once per linear system), with the same step `h` as for plain vectors, so
+  dimension `p` (computed on the calling thread once per linear system), with the same step `h` as for plain vectors, so
   they give the same quantity as the analytical Jacobian. The models still read the full `x`.
 - **`active_param_dim`** counts leading tangent dimensions. With a `ProductManifold` a cost on the
   first block passes that block's `tangentDim()`.

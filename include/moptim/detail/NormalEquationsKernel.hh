@@ -211,9 +211,8 @@ void accumulateByDotProducts(const T* jacobian, Index stride, const T* residuals
 
 /**
  * `H += J^T J` (lower triangle of the `cols` x `cols` matrix H, column stride `hessian_stride`) and
- * `g += J^T r` for the column-major `rows` x `cols` jacobian with column stride `stride`. The fused
- * fused routine handles up to kMaxFusedCols columns; more columns take dot products, whose rounding differs
- * from the Eigen dot products this fallback used before the fused routine.
+ * `g += J^T r` for the column-major `rows` x `cols` jacobian with column stride `stride`. The
+ * fused routine handles up to kMaxFusedCols columns; more columns take dot products.
  */
 template <class T>
 void accumulateNormalEquationsRaw(const T* jacobian, Index stride, const T* residuals, Index rows, Index cols,

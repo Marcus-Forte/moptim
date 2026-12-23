@@ -40,16 +40,15 @@ class FusedCost;
  * allows several threads and the cost has enough partitions, else one inline on the calling thread) claim
  * partitions, each writes one partial sum per partition, and the partials are added in partition order.
  * The result is therefore bit-identical whatever number of threads the context allows, and a cost that
- * fits in one partition reproduces a
- * sequential walk over its chunks exactly.
+ * fits in one partition reproduces a sequential walk over its chunks exactly.
  *
  * `Policy` says how the jacobian rows of a chunk are obtained (AnalyticalJacobian in AnalyticalCost.hh,
  * NumericalJacobian in NumericalCost.hh). A policy with `kPointsPerParam` > 0 differentiates by finite
  * differences: the cost then keeps `1 + kPointsPerParam * active_param_dim` models, one per evaluation
- * point (point 0 is `x`), all copied from the one it was given. This class owns everything else: the optional noise model (scalar weights or
- * information matrices), the optional robust loss, the model and the buffers of an evaluation.
- * It allocates them on first use and reuses them afterwards. A numerical cost
- * whose elements fit in one chunk and whose model is const-callable makes no copies: each evaluation
+ * point (point 0 is `x`), all copied from the one it was given. This class owns everything else: the
+ * optional noise model (scalar weights or information matrices), the optional robust loss, the model and
+ * the buffers of an evaluation. It allocates them on first use and reuses them afterwards. A numerical
+ * cost whose elements fit in one chunk and whose model is const-callable makes no copies: each evaluation
  * point is visited once, so the one model is moved from point to point (its state set on the way)
  * and the results are those of the copies, bit for bit.
  *
@@ -138,7 +137,7 @@ class ChunkedCost : public ICost<T> {
     wait();
     if (loss && loss->descriptor().kind == LossKind::Custom) {
       throw std::invalid_argument(
-          "moptim: this cost evaluates its loss in a kernel, which supports the built-in losses only "
+          "moptim: the costs support the built-in losses only "
           "(LossFunction::descriptor() of a custom loss is LossKind::Custom)");
     }
     loss_ = std::move(loss);
@@ -270,7 +269,7 @@ class ChunkedCost : public ICost<T> {
     return detail::makeSliceLayout(
         sizeof(T), partitioning.chunk_elements * observation_dim_, active_param_dim_,
         Policy::auxValues(partitioning.chunk_elements * observation_dim_, active_param_dim_, observation_dim_),
-        kAccess == detail::ModelAccess::PerWorkItemCopy ? model_count_ * sizeof(Model) : 0, alignof(Model));
+        kAccess == detail::ModelAccess::PerWorkerCopy ? model_count_ * sizeof(Model) : 0, alignof(Model));
   }
 
   /// Allocates what an evaluation by `width` workers needs and was not allocated yet: everything on the
@@ -381,8 +380,8 @@ class ChunkedCost : public ICost<T> {
 
   /// Everything the chunk loop reads, as of this evaluation: the loss descriptor is read now so that a
   /// scale changed between two evaluations is seen.
-  detail::KernelArgs<T> makeArgs() const {
-    detail::KernelArgs<T> args;
+  detail::EvaluationArgs<T> makeArgs() const {
+    detail::EvaluationArgs<T> args;
     args.x = x_.get();
     args.input = input_;
     args.observations = observations_;
@@ -422,7 +421,7 @@ class ChunkedCost : public ICost<T> {
 
   /// Everything an evaluation does on the calling thread before the partitions are processed: buffers for
   /// `width` workers, the model states at `x` (and at the evaluation points of a numerical linear system),
-  /// the `KernelArgs` (the plain-data description of the evaluation).
+  /// the `EvaluationArgs` (the plain-data description of the evaluation).
   /// `stepped`: the evaluation is a stepped runInline(), which needs no evaluation-point models.
   template <bool kLinearSystem>
   void prepare(const T* x, size_t width, bool stepped = false) {
@@ -455,9 +454,9 @@ class ChunkedCost : public ICost<T> {
       if (stepped) {
         size_t current = 0;
         const detail::SteppedModels<Model, T> models{models_, x_.get(), points_.get(), param_dim_, &current};
-        detail::runWorkItemInPlace<Policy, kLinearSystem>(args_, models, 0, claim);
+        detail::runWorkerInPlace<Policy, kLinearSystem>(args_, models, 0, claim);
       } else {
-        detail::runWorkItem<Policy, Model, T, kLinearSystem>(args_, models_, 0, claim);
+        detail::runWorker<Policy, Model, T, kLinearSystem>(args_, models_, 0, claim);
       }
     });
   }
@@ -467,20 +466,20 @@ class ChunkedCost : public ICost<T> {
   /// claim the partitions through the counter. Either way the same slots are written.
   template <bool kLinearSystem>
   void launch(const T* x) {
-    const bool host_stepped = stepped();
+    const bool is_stepped = stepped();
     const size_t width = chunkedWidth<kLinearSystem>();
-    prepare<kLinearSystem>(x, width, host_stepped);
+    prepare<kLinearSystem>(x, width, is_stepped);
 
     *counter_ = 0;
-    if (host_stepped || width == 1) {
-      runInline<kLinearSystem>(host_stepped);
+    if (is_stepped || width == 1) {
+      runInline<kLinearSystem>(is_stepped);
       return;
     }
 
-    const detail::KernelArgs<T>* args = &args_;
+    const detail::EvaluationArgs<T>* args = &args_;
     Model* models = models_;
     detail::submit(*context_, width, [args, models](size_t group) {
-      detail::runWorkItem<Policy, Model, T, kLinearSystem>(*args, models, group, [args] {
+      detail::runWorker<Policy, Model, T, kLinearSystem>(*args, models, group, [args] {
         return std::atomic_ref<size_t>(*args->counter).fetch_add(1, std::memory_order_relaxed);
       });
     });
@@ -495,7 +494,7 @@ class ChunkedCost : public ICost<T> {
 
   /// What the fused evaluation needs of this cost.
   struct FusedRef {
-    const detail::KernelArgs<T>* args = nullptr;
+    const detail::EvaluationArgs<T>* args = nullptr;
     Model* models = nullptr;
   };
 
@@ -531,7 +530,7 @@ class ChunkedCost : public ICost<T> {
       }
     }
     size_t* counter = ref.args->counter;
-    detail::runWorkItem<Policy, Model, T, kLinearSystem>(*ref.args, ref.models, worker, [counter] {
+    detail::runWorker<Policy, Model, T, kLinearSystem>(*ref.args, ref.models, worker, [counter] {
       return std::atomic_ref<size_t>(*counter).fetch_add(1, std::memory_order_relaxed);
     });
   }
@@ -615,7 +614,7 @@ class ChunkedCost : public ICost<T> {
   detail::AlignedPtr<T> points_;  ///< kPointsPerParam * active_param_dim rows of param_dim entries.
   detail::AlignedPtr<size_t> counter_;
   detail::AlignedPtr<T> partials_;
-  detail::KernelArgs<T> args_;
+  detail::EvaluationArgs<T> args_;
   detail::AlignedPtr<unsigned char> scratch_;
   size_t scratch_slices_ = 0;
 };

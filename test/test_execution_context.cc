@@ -100,22 +100,22 @@ size_t elementsForPartitions(size_t partitions) {
 size_t partitionsOf(size_t elements) { return detail::makePartitioning(elements, 1, 2, sizeof(double)).num_partitions; }
 }  // namespace
 
-TEST(ExecutionContextTest, EveryWorkGroupRunsOnceAtAnyThreadCount) {
+TEST(ExecutionContextTest, EveryTaskRunsOnceAtAnyThreadCount) {
   for (const size_t threads : {size_t{1}, size_t{2}, size_t{3}, size_t{0}}) {
     SCOPED_TRACE(testing::Message() << "threads=" << threads);
     ExecutionContext context(threads);
-    for (const size_t groups : {size_t{1}, size_t{5}, size_t{37}}) {
-      std::vector<int> counts(groups, 0);
+    for (const size_t tasks : {size_t{1}, size_t{5}, size_t{37}}) {
+      std::vector<int> counts(tasks, 0);
       int* data = counts.data();
       const uint64_t before = context.launches();
-      detail::submit(context, groups, [data](size_t group) { std::atomic_ref<int>(data[group]).fetch_add(1); });
+      detail::submit(context, tasks, [data](size_t task) { std::atomic_ref<int>(data[task]).fetch_add(1); });
       EXPECT_EQ(context.launches() - before, 1u);
-      for (size_t g = 0; g < groups; ++g) {
-        ASSERT_EQ(counts[g], 1) << g;
+      for (size_t t = 0; t < tasks; ++t) {
+        ASSERT_EQ(counts[t], 1) << t;
       }
     }
     const uint64_t before = context.launches();
-    detail::submit(context, 0, [](size_t) { FAIL() << "no work-group to run"; });
+    detail::submit(context, 0, [](size_t) { FAIL() << "no task to run"; });
     EXPECT_EQ(context.launches(), before) << "a launch of nothing is not counted";
   }
 }
@@ -168,7 +168,7 @@ TEST(ExecutionContextTest, LaunchWidth) {
   EXPECT_EQ(context.launchWidth(1000), 2u);
 }
 
-TEST(ExecutionContextTest, OneWorkGroupAndOneThreadRunOnTheCallingThread) {
+TEST(ExecutionContextTest, OneTaskAndOneThreadRunOnTheCallingThread) {
   const auto caller = std::this_thread::get_id();
   const auto on_caller = [caller](size_t) { EXPECT_EQ(std::this_thread::get_id(), caller); };
   ExecutionContext several(4);
@@ -177,7 +177,7 @@ TEST(ExecutionContextTest, OneWorkGroupAndOneThreadRunOnTheCallingThread) {
   detail::submit(one, 9, on_caller);
 }
 
-TEST(ExecutionContextTest, WorkGroupsRunOnSeveralThreads) {
+TEST(ExecutionContextTest, TasksRunOnSeveralThreads) {
   if (!ExecutionContext::parallelAvailable() || std::thread::hardware_concurrency() < 2) {
     GTEST_SKIP() << "needs oneTBB and two hardware threads";
   }
@@ -206,20 +206,20 @@ TEST(ExecutionContextTest, WorkGroupsRunOnSeveralThreads) {
   EXPECT_GT(seen.size(), 1u);
 }
 
-TEST(ExecutionContextTest, AnExceptionOfAWorkGroupReachesTheCaller) {
+TEST(ExecutionContextTest, AnExceptionOfATaskReachesTheCaller) {
   for (const size_t threads : {size_t{1}, size_t{4}}) {
     SCOPED_TRACE(testing::Message() << "threads=" << threads);
     ExecutionContext context(threads);
-    auto throwing = [](size_t group) {
-      if (group == 11) {
-        throw std::runtime_error("work-group 11");
+    auto throwing = [](size_t task) {
+      if (task == 11) {
+        throw std::runtime_error("task 11");
       }
     };
-    EXPECT_THROW(detail::runKernelOnHost(context, 16, throwing), std::runtime_error);
+    EXPECT_THROW(detail::runTasks(context, 16, throwing), std::runtime_error);
     // The context is still usable.
     std::atomic<int> total{0};
     auto counting = [&total](size_t) { total.fetch_add(1); };
-    detail::runKernelOnHost(context, 16, counting);
+    detail::runTasks(context, 16, counting);
     EXPECT_EQ(total.load(), 16);
   }
 }
@@ -250,7 +250,7 @@ TEST(ExecutionContextTest, AnExceptionOfAModelInAWorkerReachesTheCaller) {
 // means one.
 TEST(ExecutionContextTest, CostsGetTheLaunchWidthOfTheirPartitions) {
   const double x[2] = {0.5, 0.25};
-  const auto work_items = [&](size_t elements, size_t threads, bool linear_system) {
+  const auto workers = [&](size_t elements, size_t threads, bool linear_system) {
     const Line line = makeLine(elements);
     const auto context = std::make_shared<ExecutionContext>(threads);
     AnalyticalCost<CopyCountingLine, double> cost(line.input.data(), line.observations.data(), elements, 1, 1, 2,
@@ -277,20 +277,20 @@ TEST(ExecutionContextTest, CostsGetTheLaunchWidthOfTheirPartitions) {
     const size_t many = elements_for(minimum);
     for (const size_t threads : {size_t{1}, size_t{2}, size_t{3}, size_t{5}}) {
       const size_t expected = parallel ? std::min(threads, (minimum + 1) / 2) : 1;
-      EXPECT_EQ(work_items(many, threads, linear_system), static_cast<int>(expected)) << "threads=" << threads;
+      EXPECT_EQ(workers(many, threads, linear_system), static_cast<int>(expected)) << "threads=" << threads;
     }
     if (parallel) {
-      EXPECT_GT(work_items(many, 2, linear_system), 1);
+      EXPECT_GT(workers(many, 2, linear_system), 1);
     }
-    EXPECT_EQ(work_items(many, 1, linear_system), 1);
+    EXPECT_EQ(workers(many, 1, linear_system), 1);
     // One partition fewer: inline whatever the threads.
-    EXPECT_EQ(work_items(elements_for(minimum - 1), 8, linear_system), 1);
-    EXPECT_EQ(work_items(elements_for(1), 8, linear_system), 1);
-    EXPECT_EQ(work_items(elements_for(2), 8, linear_system), 1);
+    EXPECT_EQ(workers(elements_for(minimum - 1), 8, linear_system), 1);
+    EXPECT_EQ(workers(elements_for(1), 8, linear_system), 1);
+    EXPECT_EQ(workers(elements_for(2), 8, linear_system), 1);
   }
   // Between the two minima a linear system is wide and a cost alone is not.
-  EXPECT_EQ(work_items(elements_for(8), 8, true), parallel ? 4 : 1);
-  EXPECT_EQ(work_items(elements_for(8), 8, false), 1);
+  EXPECT_EQ(workers(elements_for(8), 8, true), parallel ? 4 : 1);
+  EXPECT_EQ(workers(elements_for(8), 8, false), 1);
 }
 
 // Every evaluation is one dispatch (one `launches()` count), whatever its width, and a FusedCost is one too.

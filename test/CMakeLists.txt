@@ -43,7 +43,7 @@ add_executable(test_moptim
   test_tu_models_b.cc
   test_async.cc
   test_fused_cost.cc
-  test_host_backend.cc
+  test_execution_context.cc
 )
 add_subdirectory(nist)
 target_link_libraries(test_moptim moptim test_helper)

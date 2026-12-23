@@ -19,7 +19,7 @@ inline constexpr size_t kChunkBytes = 16 * 1024;
 inline constexpr size_t kMinChunksPerPartition = 4;
 
 /// A cost is split in about this many partitions at most: enough to balance the work of any
-/// realistic number of cores, few enough that the host sums the partials in a negligible time.
+/// realistic number of cores, few enough that summing the partials takes a negligible time.
 inline constexpr size_t kTargetMaxPartitions = 256;
 
 /// Elements per chunk: as many as fit in kChunkBytes, between 1 and the number of elements.

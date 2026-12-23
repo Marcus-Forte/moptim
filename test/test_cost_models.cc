@@ -1,5 +1,5 @@
 // How AnalyticalCost treats the model it evaluates (possibly on several threads): const and
-// non-const member functions, move-only models, fixed-size Eigen members, references to host data, the
+// non-const member functions, move-only models, fixed-size Eigen members, references to external data, the
 // lifetime of the copies, and the evaluations an evaluation dispatches.
 #include <gtest/gtest.h>
 
@@ -106,7 +106,7 @@ struct ScratchModel {
 
 }  // namespace
 
-TEST(CostModels, NonConstModelIsCopiedPerWorkItem) {
+TEST(CostModels, NonConstModelIsCopiedPerWorker) {
   const Data data = makeData(kManyElements);
   for (const size_t threads : {size_t{1}, size_t{3}, size_t{0}}) {
     SCOPED_TRACE(testing::Message() << "threads=" << threads);
@@ -174,7 +174,7 @@ TEST(CostModels, MoveOnlyConstModelIsShared) {
   expectMatchesLine(cost, data, 0.8);
 }
 
-TEST(CostModels, MoveOnlyMutableModelRunsOnOneWorkItem) {
+TEST(CostModels, MoveOnlyMutableModelRunsOnOneWorker) {
   const Data data = makeData(kManyElements);
   AnalyticalCost<MoveOnlyMutableModel, double> cost(data.input.data(), data.observations.data(), kManyElements, 1,
                                                     1, kParams, MoveOnlyMutableModel(0.8), 0, makeContext(0));
@@ -185,7 +185,7 @@ namespace {
 
 // ─── Fixed-size Eigen members ────────────────────────────────────────────────────────────────────
 
-// 4x4 and 4-vector members set from x on the host and read by the workers.
+// 4x4 and 4-vector members set from x on the calling thread and read by the workers.
 struct EigenMembersModel {
   Eigen::Matrix4d transform = Eigen::Matrix4d::Identity();
   Eigen::Vector4d offset = Eigen::Vector4d::Zero();
@@ -223,7 +223,7 @@ TEST(CostModels, EigenMembers) {
 
 namespace {
 
-// ─── A reference to host data ────────────────────────────────────────────────────────────────────
+// ─── A reference to external data ────────────────────────────────────────────────────────────────────
 
 class ReferenceModel {
  public:
@@ -246,7 +246,7 @@ class ReferenceModel {
 
 }  // namespace
 
-TEST(CostModels, ModelHoldingAReferenceToHostData) {
+TEST(CostModels, ModelHoldingAReferenceToExternalData) {
   const std::vector<double> table{1.5};
   const Data data = makeData(kManyElements);
   AnalyticalCost<ReferenceModel, double> cost(data.input.data(), data.observations.data(), kManyElements, 1, 1,
@@ -313,7 +313,7 @@ TEST(CostModels, EveryConstructedModelIsDestroyedOnce) {
   const auto context = makeContext(3);
   // Workers of the evaluation: kManyElements has many partitions, so three threads give three workers
   // (one without oneTBB).
-  const int work_groups = ExecutionContext::parallelAvailable() ? 3 : 1;
+  const int workers = ExecutionContext::parallelAvailable() ? 3 : 1;
   {
     AnalyticalCost<MutableCountingModel, double> cost(data.input.data(), data.observations.data(), kManyElements, 1,
                                                       1, kParams, MutableCountingModel(&counters), 0, context);
@@ -325,7 +325,7 @@ TEST(CostModels, EveryConstructedModelIsDestroyedOnce) {
     cost.computeLinearSystem(x, jtj, jtb, value);
     const int after_one = counters.copied;
     // Each worker copies the model once per evaluation.
-    EXPECT_EQ(after_one, work_groups);
+    EXPECT_EQ(after_one, workers);
     EXPECT_EQ(counters.destroyed, counters.constructed - 1) << "all the copies of the launch are gone, the model lives";
 
     cost.computeCost(x);
@@ -479,7 +479,7 @@ namespace {
 constexpr double kNumericalTolerance = 1e-5;
 }  // namespace
 
-TEST(NumericalCostModels, NonConstModelIsCopiedPerWorkItem) {
+TEST(NumericalCostModels, NonConstModelIsCopiedPerWorker) {
   const Data data = makeData(kManyElements);
   for (const size_t threads : {size_t{1}, size_t{3}, size_t{0}}) {
     SCOPED_TRACE(testing::Message() << "threads=" << threads);
@@ -502,7 +502,7 @@ TEST(NumericalCostModels, EigenMembers) {
   expectMatchesLine(cost, data, 1.0, kNumericalTolerance);
 }
 
-TEST(NumericalCostModels, ModelHoldingAReferenceToHostData) {
+TEST(NumericalCostModels, ModelHoldingAReferenceToExternalData) {
   const std::vector<double> table{1.5};
   const Data data = makeData(kManyElements);
   NumericalCostForwardEuler<ReferenceModel, double> cost(data.input.data(), data.observations.data(), kManyElements,
@@ -518,7 +518,7 @@ void checkModelCounts() {
   constexpr size_t kModels = 1 + kPointsPerParam * kParams;
   const auto context = makeContext(3);
   // Workers of an evaluation: three threads give three workers for this many partitions (one without oneTBB).
-  const int kWorkItems = ExecutionContext::parallelAvailable() ? 3 : 1;
+  const int kWorkers = ExecutionContext::parallelAvailable() ? 3 : 1;
   const Data data = makeData(kManyElements);
   Counters counters;
   const auto alive = [&] { return counters.constructed - counters.destroyed; };
@@ -533,12 +533,12 @@ void checkModelCounts() {
 
     cost.computeLinearSystem(x, jtj, jtb, value);
     EXPECT_EQ(alive(), static_cast<int>(kModels));
-    EXPECT_EQ(counters.copied, static_cast<int>(kModels - 1) + kWorkItems * static_cast<int>(kModels));
+    EXPECT_EQ(counters.copied, static_cast<int>(kModels - 1) + kWorkers * static_cast<int>(kModels));
 
     const int copied = counters.copied;
     cost.computeCost(x);
     EXPECT_EQ(alive(), static_cast<int>(kModels));
-    EXPECT_EQ(counters.copied, copied + kWorkItems);
+    EXPECT_EQ(counters.copied, copied + kWorkers);
 
     cost.computeLinearSystem(x, jtj, jtb, value);
     EXPECT_EQ(alive(), static_cast<int>(kModels)) << "no model is built again";
@@ -549,7 +549,7 @@ void checkModelCounts() {
 TEST(NumericalCostModels, EveryConstructedModelIsDestroyedOnceForward) { checkModelCounts<NumericalCostForwardEuler, 1>(); }
 TEST(NumericalCostModels, EveryConstructedModelIsDestroyedOnceCentral) { checkModelCounts<NumericalCostCentral, 2>(); }
 
-TEST(NumericalCostModels, ConstModelIsNeverCopiedPerWorkItem) {
+TEST(NumericalCostModels, ConstModelIsNeverCopiedPerWorker) {
   const Data data = makeData(kManyElements);
   Counters counters;
   {
