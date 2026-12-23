@@ -323,7 +323,7 @@ TEST(ExecutionContextTest, AlignedMemory) {
   auto empty = detail::makeAlignedArray<double>(0);
   EXPECT_NE(empty.get(), nullptr);
   auto flags = detail::makeAlignedArray<float>(16);
-  EXPECT_EQ(reinterpret_cast<std::uintptr_t>(flags.get()) % detail::kDefaultAlignment, 0u);
+  EXPECT_EQ(reinterpret_cast<std::uintptr_t>(flags.get()) % detail::kCacheLine, 0u);
 }
 
 // A numerical cost whose elements fit in one chunk visits each evaluation point once, so it

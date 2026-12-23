@@ -94,7 +94,7 @@ class FusedCost final : public ICost<T> {
     }
     const Pending pending = pending_;
     pending_.kind = Kind::None;
-    std::apply([](auto&... cost) { (cost->finishFused(), ...); }, costs_);
+    std::apply([](auto&... cost) { (cost->wait(), ...); }, costs_);
 
     const size_t n = this->tangent_dim_;
     T total = workspaces_[0].cost;

@@ -54,9 +54,3 @@ add_executable(bench_moptim
   bench_moptim.cc
 )
 target_link_libraries(bench_moptim moptim)
-
-# Playground code for quick testing
-add_executable(moptim_playground
-  playground.cc
-)
-target_link_libraries(moptim_playground moptim)

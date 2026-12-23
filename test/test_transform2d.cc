@@ -9,7 +9,6 @@ using namespace moptim;
 
 TEST_F(TestTransform2D, 2DTransformLM) {
   auto solver = std::make_shared<LevenbergMarquardt<double>>(3);
-  const auto model = std::make_shared<Point2Distance>();
   auto cost = std::make_shared<NumericalCostForwardEuler<Point2Distance, double>>(
       transformed_pointcloud_[0].data(), pointcloud_[0].data(), transformed_pointcloud_.size(), 2, 2, 3);
   solver->addCost(cost);
@@ -23,7 +22,6 @@ TEST_F(TestTransform2D, 2DTransformLM) {
 
 TEST_F(TestTransform2D, 2DTransformLMAnalytical) {
   auto solver = std::make_shared<LevenbergMarquardt<double>>(3);
-  const auto model = std::make_shared<Point2Distance>();
   auto cost = std::make_shared<AnalyticalCost<Point2Distance, double>>(
       transformed_pointcloud_[0].data(), pointcloud_[0].data(), transformed_pointcloud_.size(), 2, 2, 3);
 

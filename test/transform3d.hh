@@ -75,5 +75,4 @@ class TestTransform3D : public ::testing::TestWithParam<int> {
   Eigen::VectorXd x0_ref{{0.1, 0.1, 0.1, 0, 0, 0}};
   std::vector<Eigen::Vector3d> transformed_pointcloud_;
   std::vector<Eigen::Vector3d> pointcloud_;
-  std::shared_ptr<IOptimizer<double>> solver_;
 };

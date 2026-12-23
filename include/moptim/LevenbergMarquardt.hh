@@ -51,6 +51,10 @@ class LevenbergMarquardt : public IOptimizer<T> {
  private:
   using typename IOptimizer<T>::VectorT;
 
+  /// Cost at trial_x_. In speculative mode it is the one of the full linear system there, which is left in
+  /// spec_hessian_ / spec_gradient_ with the time it took in spec_event_elapsed_.
+  T evaluateTrial();
+
   /// Damped steps tried per iteration before giving the iteration up.
   static constexpr size_t kMaxTrials = 3;
   /// The first damping factor is this fraction of the largest diagonal entry of J^T J.

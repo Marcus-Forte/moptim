@@ -9,11 +9,13 @@
 // The result of a partition is one partial (cost, J^T r, J^T J) written in its own slot, so what a
 // partition holds does not depend on which worker computed it.
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <new>
 #include <type_traits>
 
 #include "moptim/LossFunction.hh"
+#include "moptim/detail/AlignedArray.hh"
 #include "moptim/detail/NormalEquationsKernel.hh"
 #include "moptim/detail/Partitioning.hh"
 
@@ -29,8 +31,6 @@ struct SliceLayout {
   size_t model = 0;   ///< Room for copies of the models, if the workers copy them.
   size_t stride = 0;  ///< Size of a slice.
 };
-
-inline constexpr size_t kCacheLine = 64;
 
 constexpr size_t roundUp(size_t value, size_t multiple) { return (value + multiple - 1) / multiple * multiple; }
 
@@ -181,13 +181,13 @@ template <size_t kDim, class T>
     if (has_weights) {
       const T weight = args.weights[first + e];
       squared_norm *= weight;
-      scale = lossSqrt(weight);
+      scale = std::sqrt(weight);
     }
     if (args.has_loss) {
       T rho[3];
       evaluateLoss(args.loss, squared_norm, rho);
       cost += rho[0];
-      scale *= lossSqrt(rho[1]);
+      scale *= std::sqrt(rho[1]);
     } else {
       cost += squared_norm;
     }

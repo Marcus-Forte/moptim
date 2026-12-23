@@ -15,12 +15,6 @@ include(code-format)
 
 add_compile_options("-Wall")
 
-if(USE_CLANG_TIDY)
-  set(CMAKE_CXX_CLANG_TIDY "clang-tidy")
-else()
-  set(CMAKE_CXX_CLANG_TIDY "")
-endif()
-
 find_package(Eigen3 REQUIRED)
 
 # oneTBB runs the partitions of large costs on several threads (src/ExecutionContext.cc only: no public
@@ -36,7 +30,6 @@ if(MOPTIM_WITH_TBB)
                     "(configure with -DMOPTIM_WITH_TBB=OFF to silence this)")
   endif()
 endif()
-message(STATUS "moptim: oneTBB ${MOPTIM_WITH_TBB}")
 
 add_library(moptim
   src/EigenSolver.cc
@@ -48,6 +41,14 @@ add_library(moptim
 if(MOPTIM_WITH_TBB AND TARGET TBB::tbb)
   target_link_libraries(moptim PRIVATE TBB::tbb)
   target_compile_definitions(moptim PRIVATE MOPTIM_HAS_TBB=1)
+  message(STATUS "moptim: oneTBB ON")
+else()
+  message(STATUS "moptim: oneTBB OFF")
+endif()
+
+# On the library only: a directory-wide setting would also check the tests and the fetched googletest.
+if(USE_CLANG_TIDY)
+  set_target_properties(moptim PROPERTIES CXX_CLANG_TIDY "clang-tidy")
 endif()
 
 # Core lib.

@@ -74,9 +74,12 @@ class ChunkedCost : public ICost<T> {
   }
 
   T computeCost(const T* x) final {
-    T cost{0};
-    submitCost(x, &cost);
     wait();
+    T cost{0};
+    if (num_elements_ != 0) {
+      launch<false>(x);
+      reduce(Pending{Pending::Kind::Cost, nullptr, nullptr, &cost});
+    }
     return cost;
   }
 
@@ -94,7 +97,7 @@ class ChunkedCost : public ICost<T> {
       return;
     }
     launch<false>(x);
-    pending_ = Pending{Pending::Kind::Cost, nullptr, nullptr, cost, reduce_from_, reduce_count_};
+    pending_ = Pending{Pending::Kind::Cost, nullptr, nullptr, cost};
   }
 
   void submitLinearSystem(const T* x, T* JTJ, T* JTb, T* cost) final {
@@ -106,7 +109,7 @@ class ChunkedCost : public ICost<T> {
       return;
     }
     launch<true>(x);
-    pending_ = Pending{Pending::Kind::LinearSystem, JTJ, JTb, cost, reduce_from_, reduce_count_};
+    pending_ = Pending{Pending::Kind::LinearSystem, JTJ, JTb, cost};
   }
 
   /// Completes the outstanding evaluation: waits for the partitions to finish and adds the partial results, in
@@ -281,8 +284,6 @@ class ChunkedCost : public ICost<T> {
       counter_ = detail::makeAlignedArray<size_t>(detail::kCacheLine / sizeof(size_t));  // a cache line of its own
       partials_ = detail::makeAlignedArray<T>(partitioning_.num_partitions * partial_stride_);
       partials_capacity_ = partitioning_.num_partitions;
-      args_ = detail::makeAlignedArray<detail::KernelArgs<T>>(1);
-      ::new (static_cast<void*>(args_.get())) detail::KernelArgs<T>();
     }
     if (width > scratch_slices_) {
       scratch_ = detail::makeAlignedArray<unsigned char>(width * slice_layout_.stride,
@@ -440,7 +441,7 @@ class ChunkedCost : public ICost<T> {
         }
       }
     }
-    *args_ = makeArgs();
+    args_ = makeArgs();
   }
 
   /// An evaluation by one worker, on the calling thread with a plain claim counter. `stepped`: the
@@ -454,18 +455,11 @@ class ChunkedCost : public ICost<T> {
       if (stepped) {
         size_t current = 0;
         const detail::SteppedModels<Model, T> models{models_, x_.get(), points_.get(), param_dim_, &current};
-        detail::runWorkItemInPlace<Policy, kLinearSystem>(*args_, models, 0, claim);
+        detail::runWorkItemInPlace<Policy, kLinearSystem>(args_, models, 0, claim);
       } else {
-        detail::runWorkItem<Policy, Model, T, kLinearSystem>(*args_, models_, 0, claim);
+        detail::runWorkItem<Policy, Model, T, kLinearSystem>(args_, models_, 0, claim);
       }
     });
-  }
-
-  /// The partials and the claim counter, reset for a new evaluation.
-  void resetChunkedPartials() {
-    reduce_from_ = partials_.get();
-    reduce_count_ = partitioning_.num_partitions;
-    *counter_ = 0;
   }
 
   /// Sets the model's state to `x` and processes the partitions of an evaluation (wait() adds up its
@@ -477,13 +471,13 @@ class ChunkedCost : public ICost<T> {
     const size_t width = chunkedWidth<kLinearSystem>();
     prepare<kLinearSystem>(x, width, host_stepped);
 
-    resetChunkedPartials();
+    *counter_ = 0;
     if (host_stepped || width == 1) {
       runInline<kLinearSystem>(host_stepped);
       return;
     }
 
-    const detail::KernelArgs<T>* args = args_.get();
+    const detail::KernelArgs<T>* args = &args_;
     Model* models = models_;
     detail::submit(*context_, width, [args, models](size_t group) {
       detail::runWorkItem<Policy, Model, T, kLinearSystem>(*args, models, group, [args] {
@@ -520,13 +514,12 @@ class ChunkedCost : public ICost<T> {
       return false;
     }
     prepare<kLinearSystem>(x, std::max(width, chunkedWidth<kLinearSystem>()));
-    resetChunkedPartials();
-    pending_ = Pending{kLinearSystem ? Pending::Kind::LinearSystem : Pending::Kind::Cost, JTJ, JTb, cost,
-                       reduce_from_, reduce_count_};
+    *counter_ = 0;
+    pending_ = Pending{kLinearSystem ? Pending::Kind::LinearSystem : Pending::Kind::Cost, JTJ, JTb, cost};
     return true;
   }
 
-  FusedRef fusedRef() const { return FusedRef{args_.get(), models_}; }
+  FusedRef fusedRef() const { return FusedRef{&args_, models_}; }
 
   /// The work of this cost in a fused evaluation, for worker `worker`. A model that only
   /// one worker may use runs on worker 0 alone.
@@ -543,16 +536,6 @@ class ChunkedCost : public ICost<T> {
     });
   }
 
-  /// Completes the pending fused evaluation after its partitions are done: adds the partials.
-  void finishFused() {
-    if (pending_.kind == Pending::Kind::None) {
-      return;
-    }
-    const Pending pending = pending_;
-    pending_.kind = Pending::Kind::None;
-    reduce(pending);
-  }
-
   /// The evaluation that was submitted and not yet completed by wait(), and where its results go.
   struct Pending {
     enum class Kind { None, Cost, LinearSystem };
@@ -560,13 +543,11 @@ class ChunkedCost : public ICost<T> {
     T* JTJ = nullptr;
     T* JTb = nullptr;
     T* cost = nullptr;
-    const T* partials = nullptr;  ///< The partial results wait() adds up, in this order...
-    size_t count = 0;             ///< ...and how many there are (one per partition).
   };
 
   /// Adds the partial results of a completed evaluation, in partition order, into its outputs.
   void reduce(const Pending& pending) {
-    reducePartials(pending.partials, pending.count, partial_stride_, active_param_dim_, tangent_dim_,
+    reducePartials(partials_.get(), partitioning_.num_partitions, partial_stride_, active_param_dim_, tangent_dim_,
                    pending.kind == Pending::Kind::LinearSystem, pending.JTJ, pending.JTb, pending.cost);
   }
 
@@ -634,9 +615,7 @@ class ChunkedCost : public ICost<T> {
   detail::AlignedPtr<T> points_;  ///< kPointsPerParam * active_param_dim rows of param_dim entries.
   detail::AlignedPtr<size_t> counter_;
   detail::AlignedPtr<T> partials_;
-  const T* reduce_from_ = nullptr;  ///< What the submitted evaluation's wait() adds up (see Pending).
-  size_t reduce_count_ = 0;
-  detail::AlignedPtr<detail::KernelArgs<T>> args_;
+  detail::KernelArgs<T> args_;
   detail::AlignedPtr<unsigned char> scratch_;
   size_t scratch_slices_ = 0;
 };
