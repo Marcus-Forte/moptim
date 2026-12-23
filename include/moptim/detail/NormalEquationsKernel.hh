@@ -214,8 +214,8 @@ void accumulateByDotProducts(const T* jacobian, Index stride, const T* residuals
  * fused routine handles up to kMaxFusedCols columns; more columns take dot products.
  */
 template <class T>
-void accumulateNormalEquations(const T* jacobian, Index stride, const T* residuals, Index rows, Index cols,
-                                  T* hessian, Index hessian_stride, T* gradient) {
+void accumulateNormalEquations(const T* jacobian, Index stride, const T* residuals, Index rows, Index cols, T* hessian,
+                               Index hessian_stride, T* gradient) {
   const bool fused = dispatchFused<T>(std::make_index_sequence<kMaxFusedCols>{}, cols, jacobian, stride, residuals,
                                       rows, hessian, hessian_stride, gradient);
   if (!fused) {

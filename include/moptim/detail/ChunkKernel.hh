@@ -68,7 +68,7 @@ struct EvaluationArgs {
   size_t num_elements = 0;
   size_t input_dim = 0;
   size_t observation_dim = 0;
-  size_t params = 0;  ///< Active parameters: columns of the jacobian.
+  size_t params = 0;     ///< Active parameters: columns of the jacobian.
   size_t param_dim = 0;  ///< Entries of `x`.
   Partitioning partitioning;
 
@@ -79,17 +79,17 @@ struct EvaluationArgs {
   size_t model_count = 1;  ///< Models in the array the workers use (1 + points).
 
   // Noise model and robust loss. Null / false when not set.
-  const T* weights = nullptr;                ///< One weight per element.
-  const T* information_factors = nullptr;    ///< Per element, the column-major lower Cholesky factor (O x O).
+  const T* weights = nullptr;              ///< One weight per element.
+  const T* information_factors = nullptr;  ///< Per element, the column-major lower Cholesky factor (O x O).
   LossDescriptor<T> loss;
   bool has_loss = false;
 
   // Buffers of the evaluation.
   unsigned char* scratch = nullptr;  ///< One slice per worker.
   SliceLayout slice;
-  T* partials = nullptr;             ///< One slot per partition: cost, J^T r (params), J^T J (params x params).
-  size_t partial_stride = 0;         ///< Entries of a slot.
-  size_t* counter = nullptr;         ///< Next unclaimed partition.
+  T* partials = nullptr;      ///< One slot per partition: cost, J^T r (params), J^T J (params x params).
+  size_t partial_stride = 0;  ///< Entries of a slot.
+  size_t* counter = nullptr;  ///< Next unclaimed partition.
 };
 
 /// Entries of a partial slot: the cost, the gradient and the dense `params x params` hessian (only
@@ -100,9 +100,9 @@ constexpr size_t partialStride(size_t value_bytes, size_t params) {
 
 /// How the workers reach the model.
 enum class ModelAccess {
-  Shared,             ///< Every worker calls the one model through a const reference.
-  PerWorkerCopy,    ///< The member functions are not const: each worker copies the model into its slice.
-  Exclusive,          ///< Not const-callable and not copyable: one worker uses the model in place.
+  Shared,         ///< Every worker calls the one model through a const reference.
+  PerWorkerCopy,  ///< The member functions are not const: each worker copies the model into its slice.
+  Exclusive,      ///< Not const-callable and not copyable: one worker uses the model in place.
 };
 
 template <class Policy, class Model>
@@ -247,7 +247,7 @@ template <class T>
 [[gnu::noinline]] void accumulateChunk(const T* jacobian, size_t jacobian_stride, const T* residuals, size_t rows,
                                        size_t cols, T* hessian, T* gradient) {
   accumulateNormalEquations<T>(jacobian, static_cast<Index>(jacobian_stride), residuals, static_cast<Index>(rows),
-                                  static_cast<Index>(cols), hessian, static_cast<Index>(cols), gradient);
+                               static_cast<Index>(cols), hessian, static_cast<Index>(cols), gradient);
 }
 
 /// The chunk loop over the partitions this worker claims. `ModelRef` is `const Model&` or `Model&`.

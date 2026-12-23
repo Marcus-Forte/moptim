@@ -236,8 +236,8 @@ class ChunkedCost : public ICost<T> {
       partials_capacity_ = partitioning_.num_partitions;
     }
     if (width > scratch_slices_) {
-      scratch_ = detail::makeAlignedArray<unsigned char>(width * slice_layout_.stride,
-                                                        detail::sliceAlignment(alignof(Model)));
+      scratch_ =
+          detail::makeAlignedArray<unsigned char>(width * slice_layout_.stride, detail::sliceAlignment(alignof(Model)));
       scratch_slices_ = width;
     }
   }
@@ -246,8 +246,8 @@ class ChunkedCost : public ICost<T> {
   /// the cost runs stepped() (completeModels() builds the others).
   void buildModels() {
     model_slots_ = stepped() ? 1 : model_count_;
-    model_storage_ = detail::makeAlignedArray<unsigned char>(model_slots_ * sizeof(Model),
-                                                            detail::sliceAlignment(alignof(Model)));
+    model_storage_ =
+        detail::makeAlignedArray<unsigned char>(model_slots_ * sizeof(Model), detail::sliceAlignment(alignof(Model)));
     constructModels(reinterpret_cast<Model*>(model_storage_.get()));
   }
 
@@ -270,7 +270,7 @@ class ChunkedCost : public ICost<T> {
       if (model_slots_ < model_count_) {
         // Storage for one model (a stepped() cost now used by a FusedCost): move it.
         auto storage = detail::makeAlignedArray<unsigned char>(model_count_ * sizeof(Model),
-                                                              detail::sliceAlignment(alignof(Model)));
+                                                               detail::sliceAlignment(alignof(Model)));
         Model* models = reinterpret_cast<Model*>(storage.get());
         ::new (static_cast<void*>(models)) Model(std::move(models_[0]));
         models_[0].~Model();
@@ -517,19 +517,19 @@ class ChunkedCost : public ICost<T> {
   const size_t model_count_;            ///< 1 + kPointsPerParam * active_param_dim.
   Model* models_ = nullptr;             ///< In model_storage_, constructed lazily, destroyed by ~ChunkedCost().
   size_t models_built_ = 0;
-  size_t model_slots_ = 0;              ///< Models model_storage_ has room for.
+  size_t model_slots_ = 0;  ///< Models model_storage_ has room for.
 
   const T* input_;  ///< The caller's arrays.
   const T* observations_;
 
   detail::Partitioning partitioning_;  ///< Changes with setData().
   const size_t partial_stride_;
-  detail::SliceLayout slice_layout_;   ///< Changes with setData().
-  size_t partials_capacity_ = 0;       ///< Partition slots allocated in partials_.
+  detail::SliceLayout slice_layout_;  ///< Changes with setData().
+  size_t partials_capacity_ = 0;      ///< Partition slots allocated in partials_.
 
   std::shared_ptr<LossFunction<T>> loss_;
-  detail::AlignedPtr<T> weights_;               ///< One per element, or null.
-  detail::AlignedPtr<T> information_factors_;   ///< observation_dim^2 per element (lower Cholesky factor), or null.
+  detail::AlignedPtr<T> weights_;              ///< One per element, or null.
+  detail::AlignedPtr<T> information_factors_;  ///< observation_dim^2 per element (lower Cholesky factor), or null.
 
   // Buffers of the evaluations, allocated on first use.
   detail::AlignedPtr<unsigned char> model_storage_;

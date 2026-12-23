@@ -108,8 +108,7 @@ namespace detail {
 /// Runs `function(task)` for every task of an evaluation (type-erased for runOnHost()).
 template <class Function>
 void runTasks(ExecutionContext& context, size_t tasks, Function& function) {
-  context.runOnHost(
-      tasks, [](void* data, size_t task) { (*static_cast<Function*>(data))(task); }, &function);
+  context.runOnHost(tasks, [](void* data, size_t task) { (*static_cast<Function*>(data))(task); }, &function);
 }
 
 /**

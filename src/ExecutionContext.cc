@@ -100,8 +100,8 @@ size_t ExecutionContext::launchWidth(size_t partitions, LaunchWork work) const {
     return 1;
   }
   constexpr size_t kPartitionsPerWorker = 2;
-  return std::max<size_t>(
-      1, std::min(resolvedThreads(), (partitions + kPartitionsPerWorker - 1) / kPartitionsPerWorker));
+  return std::max<size_t>(1,
+                          std::min(resolvedThreads(), (partitions + kPartitionsPerWorker - 1) / kPartitionsPerWorker));
 #else
   (void)work;
   return 1;

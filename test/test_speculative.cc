@@ -65,9 +65,7 @@ Data makeData(size_t n, const double* truth, unsigned seed) {
   return data;
 }
 
-std::shared_ptr<ExecutionContext> makeContext(size_t threads) {
-  return std::make_shared<ExecutionContext>(threads);
-}
+std::shared_ptr<ExecutionContext> makeContext(size_t threads) { return std::make_shared<ExecutionContext>(threads); }
 
 template <class T>
 bool sameBits(const T& a, const T& b) {
@@ -86,7 +84,8 @@ struct OptRun {
 };
 
 bool sameRun(const OptRun& a, const OptRun& b) {
-  return sameBits(a.x, b.x) && a.status == b.status && a.iterations == b.iterations && sameBits(a.final_cost, b.final_cost);
+  return sameBits(a.x, b.x) && a.status == b.status && a.iterations == b.iterations &&
+         sameBits(a.final_cost, b.final_cost);
 }
 
 struct Problem {
@@ -155,8 +154,7 @@ TEST(SpeculativeLM, SameBitsAndFewerLaunches) {
   }
   EXPECT_TRUE(sameRun(outcome[0].run, outcome[1].run));
   EXPECT_GT(outcome[0].run.iterations, 3u);
-  EXPECT_LT(outcome[1].launches, outcome[0].launches)
-      << "off " << outcome[0].launches << " on " << outcome[1].launches;
+  EXPECT_LT(outcome[1].launches, outcome[0].launches) << "off " << outcome[0].launches << " on " << outcome[1].launches;
   // One linear system per iteration that uses one, either way, with the same cost.
   EXPECT_EQ(outcome[0].recorder.systems.size(), outcome[1].recorder.systems.size());
   for (size_t i = 0; i < std::min(outcome[0].recorder.systems.size(), outcome[1].recorder.systems.size()); ++i) {
@@ -201,8 +199,8 @@ TEST(SpeculativeLM, RejectedTrialsGiveTheSameBits) {
     Recorder recorders[2];
     for (const bool speculative : {false, true}) {
       LevenbergMarquardt<double> solver(2);
-      solver.addCost(std::make_shared<AnalyticalCost<ExpModel, double>>(t.data(), y.data(), 300, 1, 1, 2,
-                                                                         ExpModel{}, 0, context));
+      solver.addCost(
+          std::make_shared<AnalyticalCost<ExpModel, double>>(t.data(), y.data(), 300, 1, 1, 2, ExpModel{}, 0, context));
       solver.setMaxIterations(25);
       solver.setSpeculativeLinearSystems(speculative);
       solver.setObserver(&recorders[speculative]);

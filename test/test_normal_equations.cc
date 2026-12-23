@@ -121,8 +121,8 @@ TYPED_TEST(NormalEquationsTest, WritesOnlyInsideTheBlocksItIsGiven) {
     full_hessian.topLeftCorner(cols, cols).setZero();
     full_gradient.head(cols).setZero();
 
-    accumulate<T>(chunk.topRows(rows), chunk_residuals.head(rows),
-                  full_hessian.topLeftCorner(cols, cols), full_gradient.head(cols));
+    accumulate<T>(chunk.topRows(rows), chunk_residuals.head(rows), full_hessian.topLeftCorner(cols, cols),
+                  full_gradient.head(cols));
 
     const MatrixT<T> jacobian = chunk.topRows(rows);
     const VectorT<T> residuals = chunk_residuals.head(rows);

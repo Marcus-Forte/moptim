@@ -1,7 +1,7 @@
 #pragma once
 
-#include "moptim/IModel.hh"
 #include "gtest/gtest.h"
+#include "moptim/IModel.hh"
 
 /**
  * @brief Common model to be used in the tests.

@@ -61,8 +61,7 @@ struct NumericalJacobian {
       evaluateResiduals(models[1 + point], args.points + point * args.param_dim, args, first, count, column);
 
       if constexpr (Scheme == DifferenceScheme::Central) {
-        evaluateResiduals(models[2 + point], args.points + (point + 1) * args.param_dim, args, first, count,
-                          backward);
+        evaluateResiduals(models[2 + point], args.points + (point + 1) * args.param_dim, args, first, count, backward);
         for (size_t i = 0; i < rows; ++i) {
           column[i] = (column[i] - backward[i]) * inv_span;
         }

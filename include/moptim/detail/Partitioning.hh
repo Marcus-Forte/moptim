@@ -44,8 +44,8 @@ constexpr Partitioning makePartitioning(size_t num_elements, size_t observation_
   Partitioning result;
   result.chunk_elements = chunkElements(num_elements, observation_dim, active_param_dim, value_bytes);
   result.num_chunks = (num_elements + result.chunk_elements - 1) / result.chunk_elements;
-  result.chunks_per_partition = std::max(kMinChunksPerPartition,
-                                         (result.num_chunks + kTargetMaxPartitions - 1) / kTargetMaxPartitions);
+  result.chunks_per_partition =
+      std::max(kMinChunksPerPartition, (result.num_chunks + kTargetMaxPartitions - 1) / kTargetMaxPartitions);
   result.num_partitions = (result.num_chunks + result.chunks_per_partition - 1) / result.chunks_per_partition;
   return result;
 }

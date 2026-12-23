@@ -1,5 +1,5 @@
-// Regression checks for the numerical forward-difference cost. Where there is a jacobian, the numerical result is compared with
-// the analytical one, which is exact for these models.
+// Regression checks for the numerical forward-difference cost. Where there is a jacobian, the numerical result is
+// compared with the analytical one, which is exact for these models.
 #include <gtest/gtest.h>
 
 #include <Eigen/Dense>
@@ -171,8 +171,8 @@ TEST_F(TestTransform2D, TransformLMNumericalMatchesAnalytical) {
   Eigen::VectorXd x_analytical{{0, 0, 0}};
   {
     auto solver = std::make_shared<LevenbergMarquardt<double>>(3);
-    solver->addCost(std::make_shared<AnalyticalCost<Point2Distance, double>>(
-        transformed_pointcloud_[0].data(), pointcloud_[0].data(), n, 2, 2, 3));
+    solver->addCost(std::make_shared<AnalyticalCost<Point2Distance, double>>(transformed_pointcloud_[0].data(),
+                                                                             pointcloud_[0].data(), n, 2, 2, 3));
     solver->optimize(x_analytical.data());
   }
 
@@ -199,8 +199,8 @@ INSTANTIATE_TEST_SUITE_P(OneMillionPoints, TestTransform3DLarge, ::testing::Valu
 
 TEST_P(TestTransform3DLarge, CostMatchesAnalytical) {
   const size_t n = pointcloud_.size();
-  NumericalCostForwardEuler<Point3Distance, double> numerical(transformed_pointcloud_[0].data(),
-                                                              pointcloud_[0].data(), n, 3, 3, 6);
+  NumericalCostForwardEuler<Point3Distance, double> numerical(transformed_pointcloud_[0].data(), pointcloud_[0].data(),
+                                                              n, 3, 3, 6);
   AnalyticalCost<Point3Distance, double> analytical(transformed_pointcloud_[0].data(), pointcloud_[0].data(), n, 3, 3,
                                                     6);
   const double x0[]{0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
@@ -212,8 +212,8 @@ TEST_P(TestTransform3DLarge, CostMatchesAnalytical) {
 
 TEST_P(TestTransform3DLarge, LinearSystemMatchesAnalytical) {
   const size_t n = pointcloud_.size();
-  NumericalCostForwardEuler<Point3Distance, double> numerical(transformed_pointcloud_[0].data(),
-                                                              pointcloud_[0].data(), n, 3, 3, 6);
+  NumericalCostForwardEuler<Point3Distance, double> numerical(transformed_pointcloud_[0].data(), pointcloud_[0].data(),
+                                                              n, 3, 3, 6);
   AnalyticalCost<Point3Distance, double> analytical(transformed_pointcloud_[0].data(), pointcloud_[0].data(), n, 3, 3,
                                                     6);
   const double x0[]{0.1, 0.1, 0.1, 0.0, 0.0, 0.0};
