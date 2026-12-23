@@ -74,11 +74,11 @@ class ExecutionContext {
   /// Evaluations dispatched through this context so far (one per evaluation, whatever its thread count).
   uint64_t launches() const { return launches_.load(std::memory_order_relaxed); }
 
-  /// Runs `function(data, g)` for every task g in [0, groups) and returns when all are done. One task
+  /// Runs `function(data, task)` for every task in [0, tasks) and returns when all are done. One task
   /// runs inline on the calling thread, as does everything without oneTBB (in order); otherwise the tasks
   /// run concurrently on the arena. Rethrows an exception a task threw (the first one; the tasks not yet
   /// started are skipped).
-  void runOnHost(size_t groups, void (*function)(void*, size_t), void* data);
+  void runOnHost(size_t tasks, void (*function)(void*, size_t), void* data);
 
  private:
   friend struct LaunchAccess;
@@ -105,34 +105,33 @@ struct LaunchAccess {
 
 namespace detail {
 
-/// Runs `kernel(task)` for every task of an evaluation (type-erased for runOnHost()).
-template <class Kernel>
-void runKernelOnHost(ExecutionContext& context, size_t groups, Kernel& kernel) {
-  context.runOnHost(
-      groups, [](void* data, size_t group) { (*static_cast<Kernel*>(data))(group); }, &kernel);
+/// Runs `function(task)` for every task of an evaluation (type-erased for runOnHost()).
+template <class Function>
+void runTasks(ExecutionContext& context, size_t tasks, Function& function) {
+  context.runOnHost(tasks, [](void* data, size_t task) { (*static_cast<Function*>(data))(task); }, &function);
 }
 
 /**
- * Runs `kernel` (a callable taking the task index, `size_t`) for `work_groups` tasks, one per worker, and
+ * Runs `function` (a callable taking the task index, `size_t`) for `tasks` tasks, one per worker, and
  * returns when they are all done. Counted as one evaluation by `launches()`. Does nothing for
- * `work_groups == 0`. The tasks of one evaluation may run concurrently, so `kernel` must be safe to call
+ * `tasks == 0`. The tasks of one evaluation may run concurrently, so `function` must be safe to call
  * from several threads.
  */
-template <class Kernel>
-void submit(ExecutionContext& context, size_t work_groups, Kernel kernel) {
-  if (work_groups == 0) {
+template <class Function>
+void submit(ExecutionContext& context, size_t tasks, Function function) {
+  if (tasks == 0) {
     return;
   }
   LaunchAccess::count(context);
-  runKernelOnHost(context, work_groups, kernel);
+  runTasks(context, tasks, function);
 }
 
-/// Runs `kernel()` on the calling thread as one evaluation (counted as one): for work that must not be
+/// Runs `function()` on the calling thread as one evaluation (counted as one): for work that must not be
 /// split across threads, such as a walk that calls a model's `setState()`.
-template <class Kernel>
-void runOnCallingThread(ExecutionContext& context, Kernel&& kernel) {
+template <class Function>
+void runOnCallingThread(ExecutionContext& context, Function&& function) {
   LaunchAccess::count(context);
-  kernel();
+  function();
 }
 
 }  // namespace detail

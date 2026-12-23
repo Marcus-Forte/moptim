@@ -205,16 +205,7 @@ void expectIndependentOfThreads(const Make& make, const std::vector<T>& x) {
 std::vector<size_t> elementCounts(size_t observation_dim, size_t active_params, size_t value_bytes) {
   const size_t chunk = detail::chunkElements(1000000, observation_dim, active_params, value_bytes);
   const size_t partition = chunk * detail::kMinChunksPerPartition;
-  return {0,
-          1,
-          chunk - 1,
-          chunk,
-          chunk + 1,
-          partition - 1,
-          partition,
-          partition + 1,
-          3 * partition + chunk / 2,
-          50000};
+  return {0, 1, chunk - 1, chunk, chunk + 1, partition - 1, partition, partition + 1, 3 * partition + chunk / 2, 50000};
 }
 
 template <class T, template <class, class> class CostT>
@@ -231,9 +222,9 @@ void checkPolynomial(size_t full_dim) {
         SCOPED_TRACE(testing::Message() << "elements=" << num_elements << " noise=" << name(noise)
                                         << " loss=" << name(loss) << " full_dim=" << full_dim);
         const auto make = [&](const std::shared_ptr<ExecutionContext>& context) {
-          auto cost = std::make_shared<CostT<PolyModel<T>, T>>(
-              data.input.data(), data.observations.data(), num_elements, kInputDim, kObservationDim, full_dim,
-              PolyModel<T>{}, kParamDim, context);
+          auto cost = std::make_shared<CostT<PolyModel<T>, T>>(data.input.data(), data.observations.data(),
+                                                               num_elements, kInputDim, kObservationDim, full_dim,
+                                                               PolyModel<T>{}, kParamDim, context);
           if (noise == Noise::Weights) cost->setWeights(data.weights);
           if (noise == Noise::Information) cost->setInformation(data.information);
           cost->setLossFunction(makeLoss<T>(loss));
@@ -247,8 +238,8 @@ void checkPolynomial(size_t full_dim) {
 
 }  // namespace
 
-#define MOPTIM_DETERMINISM_TESTS(Suite, T, Kind, CostT)                                    \
-  TEST(Suite, Polynomial##Kind) { checkPolynomial<T, CostT>(kParamDim); }                  \
+#define MOPTIM_DETERMINISM_TESTS(Suite, T, Kind, CostT)                   \
+  TEST(Suite, Polynomial##Kind) { checkPolynomial<T, CostT>(kParamDim); } \
   TEST(Suite, ActiveParamDimBelowParamDim##Kind) { checkPolynomial<T, CostT>(7); }
 
 MOPTIM_DETERMINISM_TESTS(DeterminismDouble, double, Analytical, AnalyticalCost)
@@ -291,9 +282,8 @@ template <template <class, class> class CostT>
 void checkPointToPlaneOnManifolds() {
   using namespace manifold_models;
   const std::shared_ptr<const IManifold<double>> pose = std::make_shared<SE3Manifold>();
-  const std::shared_ptr<const IManifold<double>> product =
-      std::make_shared<ProductManifold<double>>(std::vector<std::shared_ptr<const IManifold<double>>>{
-          pose, std::make_shared<EuclideanManifold<double>>(2)});
+  const std::shared_ptr<const IManifold<double>> product = std::make_shared<ProductManifold<double>>(
+      std::vector<std::shared_ptr<const IManifold<double>>>{pose, std::make_shared<EuclideanManifold<double>>(2)});
 
   Eigen::Matrix<double, 6, 1> tangent;
   tangent << 0.01, -0.02, 0.03, 0.01, -0.01, 0.02;

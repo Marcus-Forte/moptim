@@ -16,13 +16,13 @@ template <class U>
 using AlignedPtr = std::unique_ptr<U, AlignedDeleter>;
 
 /// Bytes in a cache line; also the unit the costs pad shared counters and partial slots to.
-inline constexpr size_t kDefaultAlignment = 64;
+inline constexpr size_t kCacheLine = 64;
 
 /// Allocates `count` elements (at least one) of plain heap memory, uninitialized, aligned to
 /// `alignment` (a power of two; a cache line by default, which also covers every SIMD width). The
 /// elements are not constructed: the caller places objects into it. Throws std::bad_alloc on failure.
 template <class U>
-AlignedPtr<U> makeAlignedArray(size_t count, size_t alignment = kDefaultAlignment) {
+AlignedPtr<U> makeAlignedArray(size_t count, size_t alignment = kCacheLine) {
   const size_t bytes = (count > 0 ? count : 1) * sizeof(U);
   // std::aligned_alloc wants a size that is a multiple of the alignment.
   void* ptr = std::aligned_alloc(alignment, (bytes + alignment - 1) / alignment * alignment);

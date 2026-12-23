@@ -544,8 +544,8 @@ void addScanCosts(LevenbergMarquardt<double>& solver, const PlaneCloud& cloud, c
   solver.addCost(std::make_shared<AnalyticalCost<manifold_models::PointToPlane, double>>(
       cloud.inputs.data(), cloud.offsets.data(), kScanElements, 6, 1, manifold));
   static const double unused_input = 0.0;  // read by the cost on every evaluation
-  solver.addCost(std::make_shared<NumericalCostCentral<TranslationPrior, double>>(&unused_input, prior, 1, 1, 3,
-                                                                                  manifold));
+  solver.addCost(
+      std::make_shared<NumericalCostCentral<TranslationPrior, double>>(&unused_input, prior, 1, 1, 3, manifold));
 }
 
 void benchTwoCosts(const Report& report) {

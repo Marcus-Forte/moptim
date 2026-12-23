@@ -3,7 +3,7 @@
 #include <Eigen/Dense>
 #include <random>
 
-#include "moptim/NormalEquations.hh"
+#include "moptim/detail/NormalEquationsKernel.hh"
 
 using namespace moptim;
 
@@ -36,6 +36,14 @@ void expectNear(const MatrixT<T>& actual, const MatrixT<T>& expected) {
                                                                                    << expected;
 }
 
+/// The routine the costs use, on Eigen blocks.
+template <class T>
+void accumulate(const Eigen::Ref<const MatrixT<T>>& jacobian, const Eigen::Ref<const VectorT<T>>& residuals,
+                Eigen::Ref<MatrixT<T>> hessian, Eigen::Ref<VectorT<T>> gradient) {
+  detail::accumulateNormalEquations<T>(jacobian.data(), jacobian.outerStride(), residuals.data(), jacobian.rows(),
+                                       jacobian.cols(), hessian.data(), hessian.outerStride(), gradient.data());
+}
+
 template <class T>
 MatrixT<T> lowerTriangle(const MatrixT<T>& matrix) {
   return matrix.template triangularView<Eigen::Lower>();
@@ -63,7 +71,7 @@ TYPED_TEST(NormalEquationsTest, MatchesDenseProducts) {
 
       MatrixT<T> hessian = MatrixT<T>::Zero(cols, cols);
       VectorT<T> gradient = VectorT<T>::Zero(cols);
-      accumulateNormalEquations<T>(jacobian, residuals, hessian, gradient);
+      accumulate<T>(jacobian, residuals, hessian, gradient);
 
       const MatrixT<T> expected_hessian = jacobian.transpose() * jacobian;
       const VectorT<T> expected_gradient = jacobian.transpose() * residuals;
@@ -86,8 +94,8 @@ TYPED_TEST(NormalEquationsTest, AccumulatesOnTopOfExistingContent) {
     // The two halves of the rows, added one after the other, give the whole.
     MatrixT<T> hessian = MatrixT<T>::Zero(cols, cols);
     VectorT<T> gradient = VectorT<T>::Zero(cols);
-    accumulateNormalEquations<T>(jacobian.topRows(20), residuals.head(20), hessian, gradient);
-    accumulateNormalEquations<T>(jacobian.bottomRows(30), residuals.tail(30), hessian, gradient);
+    accumulate<T>(jacobian.topRows(20), residuals.head(20), hessian, gradient);
+    accumulate<T>(jacobian.bottomRows(30), residuals.tail(30), hessian, gradient);
 
     const MatrixT<T> expected_hessian = jacobian.transpose() * jacobian;
     const VectorT<T> expected_gradient = jacobian.transpose() * residuals;
@@ -113,8 +121,8 @@ TYPED_TEST(NormalEquationsTest, WritesOnlyInsideTheBlocksItIsGiven) {
     full_hessian.topLeftCorner(cols, cols).setZero();
     full_gradient.head(cols).setZero();
 
-    accumulateNormalEquations<T>(chunk.topRows(rows), chunk_residuals.head(rows),
-                                 full_hessian.topLeftCorner(cols, cols), full_gradient.head(cols));
+    accumulate<T>(chunk.topRows(rows), chunk_residuals.head(rows), full_hessian.topLeftCorner(cols, cols),
+                  full_gradient.head(cols));
 
     const MatrixT<T> jacobian = chunk.topRows(rows);
     const VectorT<T> residuals = chunk_residuals.head(rows);

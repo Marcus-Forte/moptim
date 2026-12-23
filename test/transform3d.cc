@@ -10,7 +10,6 @@ static std::vector<Eigen::Vector3d> generateCloud3D(size_t n_points) {
   double y;
   double z;
   std::vector<Eigen::Vector3d> pointcloud;
-  std::string line;
   std::uniform_real_distribution<double> dist(-100, 100);
   std::mt19937 engine;
 

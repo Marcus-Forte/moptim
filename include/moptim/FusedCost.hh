@@ -31,8 +31,7 @@ namespace moptim {
  * `Costs` are ChunkedCost types (AnalyticalCost, NumericalCost*), all built on the same
  * ExecutionContext and the same parameter space (the same manifold object, or plain
  * dimensions of the same size). The sub-costs stay usable on their own (the FusedCost shares them),
- * but must not be added to the optimizer as well, and must not be evaluated while the FusedCost has an
- * evaluation pending.
+ * but must not be added to the optimizer as well.
  */
 template <class T, class... Costs>
 class FusedCost final : public ICost<T> {
@@ -57,63 +56,30 @@ class FusedCost final : public ICost<T> {
           }
         },
         costs_);
-    for (Workspace& workspace : workspaces_) {
-      workspace.hessian.resize(this->tangent_dim_, this->tangent_dim_);
-      workspace.gradient.resize(this->tangent_dim_);
-    }
-  }
-
-  ~FusedCost() override {
-    try {
-      wait();
-    } catch (...) {  // NOLINT: nowhere to report it from a destructor
-    }
+    hessian_.resize(this->tangent_dim_, this->tangent_dim_);
+    gradient_.resize(this->tangent_dim_);
   }
 
   T computeCost(const T* x) override {
-    T cost{0};
-    submitCost(x, &cost);
-    wait();
-    return cost;
+    evaluate<false>(x, std::index_sequence_for<Costs...>{});
+    T total{0};
+    std::apply([&](const auto&... cost) { ((total += cost->template reduce<false>(nullptr, nullptr)), ...); }, costs_);
+    return total;
   }
 
   void computeLinearSystem(const T* x, T* JTJ, T* JTb, T& cost) override {
-    submitLinearSystem(x, JTJ, JTb, &cost);
-    wait();
-  }
-
-  void submitCost(const T* x, T* cost) override { submit<false>(x, nullptr, nullptr, cost); }
-
-  void submitLinearSystem(const T* x, T* JTJ, T* JTb, T* cost) override { submit<true>(x, JTJ, JTb, cost); }
-
-  /// Completes the outstanding evaluation: lets each cost add its partials, then sums the costs'
-  /// results in their order.
-  void wait() override {
-    if (pending_.kind == Kind::None) {
-      return;
-    }
-    const Pending pending = pending_;
-    pending_.kind = Kind::None;
-    std::apply([](auto&... cost) { (cost->finishFused(), ...); }, costs_);
-
-    const size_t n = this->tangent_dim_;
-    T total = workspaces_[0].cost;
-    if (pending.kind == Kind::LinearSystem) {
-      Eigen::Map<MatrixT> hessian(pending.JTJ, n, n);
-      Eigen::Map<VectorT> gradient(pending.JTb, n);
-      hessian = workspaces_[0].hessian;
-      gradient = workspaces_[0].gradient;
-      for (size_t i = 1; i < kCount; ++i) {
-        hessian += workspaces_[i].hessian;
-        gradient += workspaces_[i].gradient;
-        total += workspaces_[i].cost;
-      }
-    } else {
-      for (size_t i = 1; i < kCount; ++i) {
-        total += workspaces_[i].cost;
-      }
-    }
-    *pending.cost = total;
+    evaluate<true>(x, std::index_sequence_for<Costs...>{});
+    Eigen::Map<MatrixT> hessian(JTJ, this->tangent_dim_, this->tangent_dim_);
+    Eigen::Map<VectorT> gradient(JTb, this->tangent_dim_);
+    hessian.setZero();
+    gradient.setZero();
+    cost = T{0};
+    const auto add = [&](const auto& part) {
+      cost += part.template reduce<true>(hessian_.data(), gradient_.data());
+      hessian += hessian_;
+      gradient += gradient_;
+    };
+    std::apply([&](const auto&... part) { (add(*part), ...); }, costs_);
   }
 
   /// The `I`-th cost.
@@ -128,20 +94,6 @@ class FusedCost final : public ICost<T> {
   using MatrixT = Eigen::Matrix<T, Eigen::Dynamic, Eigen::Dynamic>;
   using VectorT = Eigen::Matrix<T, Eigen::Dynamic, 1>;
   static constexpr size_t kCount = sizeof...(Costs);
-
-  enum class Kind { None, Cost, LinearSystem };
-  struct Pending {
-    Kind kind = Kind::None;
-    T* JTJ = nullptr;
-    T* JTb = nullptr;
-    T* cost = nullptr;
-  };
-  /// Where one cost writes its results.
-  struct Workspace {
-    MatrixT hessian;
-    VectorT gradient;
-    T cost{0};
-  };
 
   template <class C>
   static const std::shared_ptr<C>& checkNotNull(const std::shared_ptr<C>& cost) {
@@ -158,53 +110,24 @@ class FusedCost final : public ICost<T> {
     return {first->paramDim(), first->tangentDim(), first->sharedManifold()};
   }
 
-  template <bool kLinearSystem>
-  void submit(const T* x, T* JTJ, T* JTb, T* cost) {
-    wait();
-    pending_ = Pending{kLinearSystem ? Kind::LinearSystem : Kind::Cost, JTJ, JTb, cost};
-    try {
-      submitFused<kLinearSystem>(x, std::index_sequence_for<Costs...>{});
-    } catch (...) {
-      settle();
-      throw;
-    }
-  }
-
+  /// Runs the partitions of every cost in one dispatch; each cost's reduce() then gives its result.
   template <bool kLinearSystem, size_t... Is>
-  void submitFused(const T* x, std::index_sequence<Is...>) {
+  void evaluate(const T* x, std::index_sequence<Is...> /*costs*/) {
     const size_t width = std::max({std::get<Is>(costs_)->template chunkedWidth<kLinearSystem>()...});
-    const std::array<bool, kCount> launched = {std::get<Is>(costs_)->template prepareFused<kLinearSystem>(
-        x, width, workspaces_[Is].hessian.data(), workspaces_[Is].gradient.data(), &workspaces_[Is].cost)...};
-    if (!(launched[Is] || ...)) {
-      return;  // no elements anywhere: the outputs are written, nothing to wait for
+    const std::array<bool, kCount> active = {std::get<Is>(costs_)->template prepareFused<kLinearSystem>(x, width)...};
+    if (!(active[Is] || ...)) {
+      return;  // no elements anywhere
     }
     const std::tuple<typename Costs::FusedRef...> refs{std::get<Is>(costs_)->fusedRef()...};
-    detail::submit(*context_, width, [refs, launched](size_t worker) {
-      ((launched[Is] ? Costs::template runFused<kLinearSystem>(std::get<Is>(refs), worker) : void()), ...);
+    detail::submit(*context_, width, [refs, active](size_t worker) {
+      ((active[Is] ? Costs::template runFused<kLinearSystem>(std::get<Is>(refs), worker) : void()), ...);
     });
-  }
-
-  /// After a failed submit: completes whatever was prepared, so no cost is left with a pending evaluation.
-  void settle() noexcept {
-    pending_.kind = Kind::None;
-    std::apply(
-        [](auto&... cost) {
-          ((
-               [&] {
-                 try {
-                   cost->wait();
-                 } catch (...) {  // NOLINT
-                 }
-               }()),
-           ...);
-        },
-        costs_);
   }
 
   std::tuple<std::shared_ptr<Costs>...> costs_;
   std::shared_ptr<ExecutionContext> context_;
-  std::array<Workspace, kCount> workspaces_;
-  Pending pending_;
+  MatrixT hessian_;  ///< Where each cost writes its linear system before it is added to the total.
+  VectorT gradient_;
 };
 
 /// Builds a FusedCost from shared costs, deducing their types.

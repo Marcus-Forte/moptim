@@ -1,4 +1,5 @@
-CompilationDatabase: build
+CompileFlags:
+  CompilationDatabase: build
 Diagnostics:
   Suppress:
     - readability-convert-member-functions-to-static

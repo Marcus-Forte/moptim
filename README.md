@@ -319,7 +319,7 @@ consumer to be instantiated in the library.
   per tangent dimension. For a pose with `plus(T, delta) = Exp(delta) * T` that is the derivative
   with respect to a left increment; a Jacobian taken for a right increment is silently wrong.
 - **Numerical costs** evaluate the residuals at `plus(x, ±h e_p)` for every active tangent
-  dimension `p` (computed on the host once per linear system), with the same step `h` as for plain vectors, so
+  dimension `p` (computed on the calling thread once per linear system), with the same step `h` as for plain vectors, so
   they give the same quantity as the analytical Jacobian. The models still read the full `x`.
 - **`active_param_dim`** counts leading tangent dimensions. With a `ProductManifold` a cost on the
   first block passes that block's `tangentDim()`.
@@ -413,20 +413,6 @@ cost), a workspace in the optimizer. `ChunkedCost::setData(input, observations, 
 needs more partitions or scratch than before. The results are those of a cost built with the new data and model,
 bit for bit. `setData()` removes the per-element noise model (`setWeights()` / `setInformation()`): set it again for
 the new elements. The arrays are read at each evaluation, so they must stay valid while the cost uses them. A `FusedCost` sees its costs' new data and models.
-
-## Asynchronous evaluation
-
-`ICost` has `submitLinearSystem(x, JTJ, JTb, &cost)`, `submitCost(x, &cost)` and `wait()` next to the synchronous
-`computeLinearSystem()` / `computeCost()`. A submit reads `x` and starts the evaluation; the outputs are valid after
-`wait()`, which also adds the partial results. The defaults call the synchronous functions, so a user subclass of
-`ICost` needs no change. A cost has at most one evaluation in flight: any call (compute or submit) on a cost with
-one pending completes it first. The optimizers submit every cost before waiting for the first and add the
-results in the order of the costs, so they give the same bits as evaluating the costs one after the other.
-
-**Nothing overlaps**: the evaluation runs inside the submit call (on the calling thread, or on the arena with the
-calling thread taking part, and it returns when all partitions are done), and `wait()` only adds up the partials (0.5 to
-2.5 microseconds). The API is there so that an `ICost` with truly asynchronous work can use it, and so that the
-optimizers' submit-all, wait-all structure is already in place.
 
 ## Observability
 

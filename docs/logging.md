@@ -4,38 +4,6 @@ moptim does **not** contain, build, or depend on any logging or timing
 framework. The optimizer emits structured events (`Observer.hh`) and returns a
 `Result<T>`; presentation is the consumer's responsibility.
 
-## What was removed
-
-The former in-repo logging framework `utils/` was removed entirely:
-
-```
-utils/ILog.hh                utils/ILog.cc
-utils/ConsoleLogger.hh       utils/ConsoleLogger.cc
-utils/AsyncConsoleLogger.hh  utils/AsyncConsoleLogger.cc
-utils/NullLogger.hh
-utils/Timer.hh               utils/Timer.cc
-utils/CMakeLists.txt
-adapters/LoggingObserver.hh  adapters/CMakeLists.txt
-```
-
-It should live with the project that owns logging (mslam), preferably as a
-namespaced, standalone library, e.g. `mslam::logging` or `mlog`, with its own
-repository/build. moptim links only `Eigen3::Eigen`.
-
-## Recovering the code
-
-The files are still in git history. Before the removal is committed, they are
-at `HEAD`; afterwards they are at the parent of the removal commit. To restore
-them into the logging project:
-
-```sh
-# while the removal is uncommitted:
-git -C /path/to/moptim archive HEAD utils adapters | tar -x -C /path/to/logging
-
-# after the removal is committed:
-git -C /path/to/moptim archive <removed-commit>^ utils adapters | tar -x -C /path/to/logging
-```
-
 ## Bridging moptim events to a logger
 
 Add this header to the logging library (it depends on both moptim's
@@ -97,8 +65,7 @@ not extended by external code.
   (`TestObserver.ConsoleLoggingObserverIllustration`).
 - `IOptimizerObserver<T>` is non-owning; keep the observer alive for the
   duration of `optimize()`/`step()`.
-- The framework previously named `Timer` is not needed by moptim: timings are
-  measured internally with `std::chrono::steady_clock` and delivered in
+- Timings are measured internally with `std::chrono::steady_clock` and delivered in
   `IterationEvent::elapsed` / `LinearSystemEvent::elapsed`, and only when an
   observer is attached.
 - Benchmarks should not install a logging observer; record events into memory

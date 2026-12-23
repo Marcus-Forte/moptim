@@ -40,8 +40,8 @@ class ConsoleLoggingObserver : public IOptimizerObserver<T> {
   explicit ConsoleLoggingObserver(std::ostream& out = std::cout) : out_(out) {}
 
   void onLinearSystem(const LinearSystemEvent<T>& event) override {
-    out_ << "[linear system] iter " << event.iteration << " cost " << event.cost << " ("
-         << event.elapsed.count() / 1000 << " us)" << std::endl;
+    out_ << "[linear system] iter " << event.iteration << " cost " << event.cost << " (" << event.elapsed.count() / 1000
+         << " us)" << std::endl;
   }
 
   void onIteration(const IterationEvent<T>& event) override {
@@ -53,10 +53,6 @@ class ConsoleLoggingObserver : public IOptimizerObserver<T> {
  private:
   static const char* toString(Phase phase) {
     switch (phase) {
-      case Phase::LINEAR_SYSTEM:
-        return "LINEAR_SYSTEM";
-      case Phase::TRIAL:
-        return "TRIAL";
       case Phase::ACCEPTED:
         return "ACCEPTED";
       case Phase::REJECTED:

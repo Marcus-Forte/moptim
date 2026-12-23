@@ -24,7 +24,6 @@ std::vector<Eigen::Vector2d> read2DTxtScan(std::filesystem::path&& file) {
   double y;
   double discard;
   std::vector<Eigen::Vector2d> pointcloud;
-  std::string line;
   while (pointcloud_file >> x >> y >> discard >> discard >> discard >> discard >> discard >> discard >> discard) {
     pointcloud.emplace_back(x, y);
   }

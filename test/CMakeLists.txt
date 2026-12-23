@@ -41,9 +41,9 @@ add_executable(test_moptim
   test_tu_models.cc
   test_tu_models_a.cc
   test_tu_models_b.cc
-  test_async.cc
+  test_speculative.cc
   test_fused_cost.cc
-  test_host_backend.cc
+  test_execution_context.cc
 )
 add_subdirectory(nist)
 target_link_libraries(test_moptim moptim test_helper)
@@ -54,9 +54,3 @@ add_executable(bench_moptim
   bench_moptim.cc
 )
 target_link_libraries(bench_moptim moptim)
-
-# Playground code for quick testing
-add_executable(moptim_playground
-  playground.cc
-)
-target_link_libraries(moptim_playground moptim)

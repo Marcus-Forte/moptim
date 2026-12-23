@@ -8,7 +8,9 @@ namespace {
 // residual = obs - 2 * x[0] * in
 struct Model {
   void setState(const double*) {}
-  void residual(const double* x, const double* in, const double* obs, double* res) const { res[0] = obs[0] - 2.0 * x[0] * in[0]; }
+  void residual(const double* x, const double* in, const double* obs, double* res) const {
+    res[0] = obs[0] - 2.0 * x[0] * in[0];
+  }
   void jacobian(const double*, const double* in, const double*, double* jac) const { jac[0] = -2.0 * in[0]; }
 };
 

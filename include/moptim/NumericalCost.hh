@@ -25,7 +25,7 @@ namespace detail {
  * Jacobian policy of NumericalCost: the columns of a chunk's jacobian come from residuals at
  * evaluation points. Point 0 is `x`; each active parameter `p` has `kPointsPerParam` more, at
  * index `1 + kPointsPerParam * p` (`x` stepped up by `h`) and, in the central scheme, the next one
- * (stepped down). Every point has its own model, whose state the host set to that point.
+ * (stepped down). Every point has its own model, whose state is set to that point.
  */
 template <class Model, class T, DifferenceScheme Scheme>
 struct NumericalJacobian {
@@ -49,7 +49,7 @@ struct NumericalJacobian {
   /// `residuals` are those of the chunk at `x`. The buffers are the worker's own and nothing else
   /// points into them (see evaluateResiduals() for why they are declared so and why this is not inlined).
   template <class ModelPtr>
-  [[gnu::noinline]] static void evaluateJacobian(ModelPtr models, const KernelArgs<T>& args, size_t first,
+  [[gnu::noinline]] static void evaluateJacobian(ModelPtr models, const EvaluationArgs<T>& args, size_t first,
                                                  size_t count, const T* __restrict__ residuals,
                                                  T* __restrict__ backward, T* __restrict__ jacobian,
                                                  size_t jacobian_stride) {
@@ -61,8 +61,7 @@ struct NumericalJacobian {
       evaluateResiduals(models[1 + point], args.points + point * args.param_dim, args, first, count, column);
 
       if constexpr (Scheme == DifferenceScheme::Central) {
-        evaluateResiduals(models[2 + point], args.points + (point + 1) * args.param_dim, args, first, count,
-                          backward);
+        evaluateResiduals(models[2 + point], args.points + (point + 1) * args.param_dim, args, first, count, backward);
         for (size_t i = 0; i < rows; ++i) {
           column[i] = (column[i] - backward[i]) * inv_span;
         }
@@ -95,7 +94,7 @@ struct NumericalJacobian {
  *
  * On a manifold the evaluation points are `x [+] (+h e_p)` and `x [+] (-h e_p)` for each active
  * tangent dimension `p`, so the jacobian is the derivative with respect to the step at zero, the
- * same quantity an analytical model provides. The points are computed on the host once per linear
+ * same quantity an analytical model provides. The points are computed on the calling thread once per linear
  * system. Without a manifold they are `x` with entry `p` stepped in place.
  *
  * Use it through the NumericalCostForwardEuler and NumericalCostCentral aliases.

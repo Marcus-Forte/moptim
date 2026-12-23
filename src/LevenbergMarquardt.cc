@@ -92,21 +92,7 @@ typename LevenbergMarquardt<T>::StepResult LevenbergMarquardt<T>::stepImpl(T* x,
     }
 
     this->applyStep(x, delta_.data(), trial_x_.data());
-    T trial_cost;
-    std::chrono::nanoseconds assembly_elapsed{};
-    if (speculative_) {
-      if (spec_hessian_.size() == 0) {
-        spec_hessian_.resize(this->tangent_dim_, this->tangent_dim_);
-        spec_gradient_.resize(this->tangent_dim_);
-      }
-      const auto assembly_start = this->now();
-      trial_cost = this->assembleLinearSystemInto(trial_x_.data(), spec_hessian_, spec_gradient_);
-      if (this->observer_) {
-        assembly_elapsed = Clock::now() - assembly_start;
-      }
-    } else {
-      trial_cost = this->evaluateCost(trial_x_.data());
-    }
+    const T trial_cost = evaluateTrial();
     const T rho = (initial_cost - trial_cost) / delta_.dot(lambda * delta_ - this->gradient_);
 
     if (rho < 0 || std::isnan(rho)) {
@@ -132,7 +118,6 @@ typename LevenbergMarquardt<T>::StepResult LevenbergMarquardt<T>::stepImpl(T* x,
       linear_system_is_current_ = true;
       spec_event_pending_ = true;
       spec_event_cost_ = trial_cost;
-      spec_event_elapsed_ = assembly_elapsed;
     } else {
       linear_system_is_current_ = false;
     }
@@ -144,6 +129,23 @@ typename LevenbergMarquardt<T>::StepResult LevenbergMarquardt<T>::stepImpl(T* x,
   // Every trial was rejected. x is untouched, so the linear system stays valid and the next
   // iteration of this run goes straight to trying larger damping factors.
   return {Status::STEP_OK, initial_cost};
+}
+
+template <class T>
+T LevenbergMarquardt<T>::evaluateTrial() {
+  if (!speculative_) {
+    return this->evaluateCost(trial_x_.data());
+  }
+  if (spec_hessian_.size() == 0) {
+    spec_hessian_.resize(this->tangent_dim_, this->tangent_dim_);
+    spec_gradient_.resize(this->tangent_dim_);
+  }
+  const auto start = this->now();
+  const T cost = this->assembleLinearSystemInto(trial_x_.data(), spec_hessian_, spec_gradient_);
+  if (this->observer_) {
+    spec_event_elapsed_ = IOptimizer<T>::Clock::now() - start;
+  }
+  return cost;
 }
 
 template <class T>

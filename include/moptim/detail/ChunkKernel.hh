@@ -9,11 +9,13 @@
 // The result of a partition is one partial (cost, J^T r, J^T J) written in its own slot, so what a
 // partition holds does not depend on which worker computed it.
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <new>
 #include <type_traits>
 
 #include "moptim/LossFunction.hh"
+#include "moptim/detail/AlignedArray.hh"
 #include "moptim/detail/NormalEquationsKernel.hh"
 #include "moptim/detail/Partitioning.hh"
 
@@ -29,8 +31,6 @@ struct SliceLayout {
   size_t model = 0;   ///< Room for copies of the models, if the workers copy them.
   size_t stride = 0;  ///< Size of a slice.
 };
-
-inline constexpr size_t kCacheLine = 64;
 
 constexpr size_t roundUp(size_t value, size_t multiple) { return (value + multiple - 1) / multiple * multiple; }
 
@@ -60,7 +60,7 @@ constexpr size_t sliceAlignment(size_t model_align) { return std::max(model_alig
 /// Everything an evaluation reads or writes, as plain data (pointers into the cost's buffers). It is refreshed
 /// on the calling thread before each evaluation and read by every worker.
 template <class T>
-struct KernelArgs {
+struct EvaluationArgs {
   // The problem.
   const T* x = nullptr;
   const T* input = nullptr;
@@ -68,7 +68,7 @@ struct KernelArgs {
   size_t num_elements = 0;
   size_t input_dim = 0;
   size_t observation_dim = 0;
-  size_t params = 0;  ///< Active parameters: columns of the jacobian.
+  size_t params = 0;     ///< Active parameters: columns of the jacobian.
   size_t param_dim = 0;  ///< Entries of `x`.
   Partitioning partitioning;
 
@@ -79,17 +79,17 @@ struct KernelArgs {
   size_t model_count = 1;  ///< Models in the array the workers use (1 + points).
 
   // Noise model and robust loss. Null / false when not set.
-  const T* weights = nullptr;                ///< One weight per element.
-  const T* information_factors = nullptr;    ///< Per element, the column-major lower Cholesky factor (O x O).
+  const T* weights = nullptr;              ///< One weight per element.
+  const T* information_factors = nullptr;  ///< Per element, the column-major lower Cholesky factor (O x O).
   LossDescriptor<T> loss;
   bool has_loss = false;
 
   // Buffers of the evaluation.
   unsigned char* scratch = nullptr;  ///< One slice per worker.
   SliceLayout slice;
-  T* partials = nullptr;             ///< One slot per partition: cost, J^T r (params), J^T J (params x params).
-  size_t partial_stride = 0;         ///< Entries of a slot.
-  size_t* counter = nullptr;         ///< Next unclaimed partition.
+  T* partials = nullptr;      ///< One slot per partition: cost, J^T r (params), J^T J (params x params).
+  size_t partial_stride = 0;  ///< Entries of a slot.
+  size_t* counter = nullptr;  ///< Next unclaimed partition.
 };
 
 /// Entries of a partial slot: the cost, the gradient and the dense `params x params` hessian (only
@@ -100,9 +100,9 @@ constexpr size_t partialStride(size_t value_bytes, size_t params) {
 
 /// How the workers reach the model.
 enum class ModelAccess {
-  Shared,             ///< Every worker calls the one model through a const reference.
-  PerWorkItemCopy,    ///< The member functions are not const: each worker copies the model into its slice.
-  Exclusive,          ///< Not const-callable and not copyable: one worker uses the model in place.
+  Shared,         ///< Every worker calls the one model through a const reference.
+  PerWorkerCopy,  ///< The member functions are not const: each worker copies the model into its slice.
+  Exclusive,      ///< Not const-callable and not copyable: one worker uses the model in place.
 };
 
 template <class Policy, class Model>
@@ -110,7 +110,7 @@ constexpr ModelAccess modelAccess() {
   if constexpr (Policy::kConstCallable) {
     return ModelAccess::Shared;
   } else if constexpr (std::is_copy_constructible_v<Model>) {
-    return ModelAccess::PerWorkItemCopy;
+    return ModelAccess::PerWorkerCopy;
   } else {
     return ModelAccess::Exclusive;
   }
@@ -122,7 +122,7 @@ constexpr ModelAccess modelAccess() {
 /// stored. The function is kept out of line because GCC (and clang, from a lambda) only honour that
 /// promise for the parameters of the function being compiled, not once the loop was inlined.
 template <class T, class ModelRef>
-[[gnu::noinline]] void evaluateResiduals(ModelRef& model, const T* x, const KernelArgs<T>& args, size_t first,
+[[gnu::noinline]] void evaluateResiduals(ModelRef& model, const T* x, const EvaluationArgs<T>& args, size_t first,
                                          size_t count, T* __restrict__ residuals) {
   const T* input = args.input + first * args.input_dim;
   const T* observation = args.observations + first * args.observation_dim;
@@ -154,7 +154,7 @@ inline void whiten(const T* factor, size_t dim, T* column) {
  * entries of an element, which it does not do for a dimension known at run time only.
  */
 template <size_t kDim, class T>
-[[gnu::noinline]] T robustifyChunkOfDim(const KernelArgs<T>& args, size_t first, size_t count,
+[[gnu::noinline]] T robustifyChunkOfDim(const EvaluationArgs<T>& args, size_t first, size_t count,
                                         T* __restrict__ residuals, T* __restrict__ jacobian, size_t jacobian_stride,
                                         size_t cols, T* __restrict__ scales) {
   const size_t dim = kDim != 0 ? kDim : args.observation_dim;
@@ -181,13 +181,13 @@ template <size_t kDim, class T>
     if (has_weights) {
       const T weight = args.weights[first + e];
       squared_norm *= weight;
-      scale = lossSqrt(weight);
+      scale = std::sqrt(weight);
     }
     if (args.has_loss) {
       T rho[3];
       evaluateLoss(args.loss, squared_norm, rho);
       cost += rho[0];
-      scale *= lossSqrt(rho[1]);
+      scale *= std::sqrt(rho[1]);
     } else {
       cost += squared_norm;
     }
@@ -225,7 +225,7 @@ template <size_t kDim, class T>
  * the two.
  */
 template <class T>
-T robustifyChunk(const KernelArgs<T>& args, size_t first, size_t count, T* residuals, T* jacobian,
+T robustifyChunk(const EvaluationArgs<T>& args, size_t first, size_t count, T* residuals, T* jacobian,
                  size_t jacobian_stride, size_t cols, T* scales) {
   switch (args.observation_dim) {
     case 1:
@@ -246,13 +246,13 @@ T robustifyChunk(const KernelArgs<T>& args, size_t first, size_t count, T* resid
 template <class T>
 [[gnu::noinline]] void accumulateChunk(const T* jacobian, size_t jacobian_stride, const T* residuals, size_t rows,
                                        size_t cols, T* hessian, T* gradient) {
-  accumulateNormalEquationsRaw<T>(jacobian, static_cast<Index>(jacobian_stride), residuals, static_cast<Index>(rows),
-                                  static_cast<Index>(cols), hessian, static_cast<Index>(cols), gradient);
+  accumulateNormalEquations<T>(jacobian, static_cast<Index>(jacobian_stride), residuals, static_cast<Index>(rows),
+                               static_cast<Index>(cols), hessian, static_cast<Index>(cols), gradient);
 }
 
 /// The chunk loop over the partitions this worker claims. `ModelRef` is `const Model&` or `Model&`.
 template <class Policy, bool kLinearSystem, class T, class ModelPtr, class Claim>
-void runPartitions(const KernelArgs<T>& args, ModelPtr models, T* residuals, T* scales, T* jacobian, T* aux,
+void runPartitions(const EvaluationArgs<T>& args, ModelPtr models, T* residuals, T* scales, T* jacobian, T* aux,
                    Claim& claim) {
   const Partitioning& parts = args.partitioning;
   const size_t dim = args.observation_dim;
@@ -295,7 +295,7 @@ void runPartitions(const KernelArgs<T>& args, ModelPtr models, T* residuals, T* 
  * The evaluation-point models of a numerical policy as one model moved from point to point, for a
  * single worker that visits each point once (all the elements in one chunk): `models[i]` sets the
  * model's state to point `i` (0 is `x`, `i > 0` is row `i - 1` of `points`) when it is not there
- * already. Host code only, since `setState()` runs inside the walk.
+ * already. For the calling thread only, since `setState()` runs inside the walk.
  */
 template <class Model, class T>
 struct SteppedModels {
@@ -317,7 +317,7 @@ struct SteppedModels {
 
 /// The worker function over models used in place: `models` is a model pointer or SteppedModels.
 template <class Policy, bool kLinearSystem, class T, class ModelPtr, class Claim>
-void runWorkItemInPlace(const KernelArgs<T>& args, ModelPtr models, size_t worker, Claim& claim) {
+void runWorkerInPlace(const EvaluationArgs<T>& args, ModelPtr models, size_t worker, Claim& claim) {
   unsigned char* slice = args.scratch + worker * args.slice.stride;
   T* residuals = reinterpret_cast<T*>(slice + args.slice.residuals);
   T* scales = reinterpret_cast<T*>(slice + args.slice.scales);
@@ -332,29 +332,29 @@ void runWorkItemInPlace(const KernelArgs<T>& args, ModelPtr models, size_t worke
  *
  * `models` is the array of `args.model_count` models (the first is the one at `x`; a numerical policy
  * has one more per evaluation point). `Policy` supplies the jacobian rows (`kConstCallable` and
- * `evaluateJacobian()`, see AnalyticalCost.hh and NumericalCost.hh). With ModelAccess::PerWorkItemCopy the
+ * `evaluateJacobian()`, see AnalyticalCost.hh and NumericalCost.hh). With ModelAccess::PerWorkerCopy the
  * worker copy-constructs the models it needs (all of them for a linear system, the first for the cost
  * alone) into its slice once, and destroys the copies before returning; otherwise it uses the shared
  * models in place.
  */
 template <class Policy, class Model, class T, bool kLinearSystem, class Claim>
-[[gnu::noinline]] void runWorkItem(const KernelArgs<T>& args, Model* models, size_t worker, Claim claim) {
+[[gnu::noinline]] void runWorker(const EvaluationArgs<T>& args, Model* models, size_t worker, Claim claim) {
   constexpr ModelAccess kAccess = modelAccess<Policy, Model>();
   if constexpr (kAccess == ModelAccess::Shared) {
     const Model* shared = models;
-    runWorkItemInPlace<Policy, kLinearSystem>(args, shared, worker, claim);
-  } else if constexpr (kAccess == ModelAccess::PerWorkItemCopy) {
+    runWorkerInPlace<Policy, kLinearSystem>(args, shared, worker, claim);
+  } else if constexpr (kAccess == ModelAccess::PerWorkerCopy) {
     const size_t used = kLinearSystem ? args.model_count : size_t{1};
     Model* local = reinterpret_cast<Model*>(args.scratch + worker * args.slice.stride + args.slice.model);
     for (size_t i = 0; i < used; ++i) {
       ::new (static_cast<void*>(local + i)) Model(static_cast<const Model&>(models[i]));
     }
-    runWorkItemInPlace<Policy, kLinearSystem>(args, local, worker, claim);
+    runWorkerInPlace<Policy, kLinearSystem>(args, local, worker, claim);
     for (size_t i = 0; i < used; ++i) {
       local[i].~Model();
     }
   } else {
-    runWorkItemInPlace<Policy, kLinearSystem>(args, models, worker, claim);
+    runWorkerInPlace<Policy, kLinearSystem>(args, models, worker, claim);
   }
 }
 

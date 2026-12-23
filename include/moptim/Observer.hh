@@ -12,11 +12,10 @@ namespace moptim {
  * @brief Stage of an optimization that produced an event.
  */
 enum class Phase : uint8_t {
-  LINEAR_SYSTEM = 0,  ///< A J^T J / J^T r linear system was assembled.
-  TRIAL = 1,          ///< A trial step was evaluated (Levenberg-Marquardt inner loop).
-  ACCEPTED = 2,       ///< A trial step was accepted.
-  REJECTED = 3,       ///< A trial step was rejected.
-  FINISHED = 4        ///< The optimizer stopped.
+  // 0 and 1 were phases that no optimizer reported. The others keep their values: consumers log them.
+  ACCEPTED = 2,  ///< A trial step was accepted.
+  REJECTED = 3,  ///< A trial step was rejected.
+  FINISHED = 4   ///< The optimizer stopped.
 };
 
 /**
@@ -31,7 +30,7 @@ template <class T>
 struct IterationEvent {
   size_t iteration = 0;
   size_t trial = 0;
-  Phase phase = Phase::TRIAL;
+  Phase phase = Phase::ACCEPTED;
   Status status = Status::STEP_OK;
   T cost = T{};
   T previous_cost = T{};

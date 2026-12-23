@@ -76,9 +76,7 @@ Data makeData(size_t n, const double* truth, unsigned seed) {
   return data;
 }
 
-std::shared_ptr<ExecutionContext> makeContext(size_t threads) {
-  return std::make_shared<ExecutionContext>(threads);
-}
+std::shared_ptr<ExecutionContext> makeContext(size_t threads) { return std::make_shared<ExecutionContext>(threads); }
 
 bool sameBits(const std::vector<double>& a, const std::vector<double>& b) {
   return a.size() == b.size() && std::memcmp(a.data(), b.data(), a.size() * sizeof(double)) == 0;
@@ -142,7 +140,8 @@ TEST(FusedCost, LinearSystemAndCostEqualTheSumOfItsCostsInOneLaunch) {
   Problem problem(data, 6000, context);
   const System expected = sumOfParts({problem.curve.get(), problem.central.get(), problem.prior.get()}, kX);
   double expected_cost = 0.0;
-  for (ICost<double>* cost : std::vector<ICost<double>*>{problem.curve.get(), problem.central.get(), problem.prior.get()}) {
+  for (ICost<double>* cost :
+       std::vector<ICost<double>*>{problem.curve.get(), problem.central.get(), problem.prior.get()}) {
     expected_cost += cost->computeCost(kX);
   }
 
@@ -164,15 +163,6 @@ TEST(FusedCost, LinearSystemAndCostEqualTheSumOfItsCostsInOneLaunch) {
   EXPECT_TRUE(sameBits(cost, expected_cost));
   // The linear system's cost is the cost: speculative LM relies on it.
   EXPECT_TRUE(sameBits(cost, got.cost));
-
-  // submit / wait, twice in a row (the second submit completes the first).
-  System async1, async2;
-  fused->submitLinearSystem(kX, async1.jtj.data(), async1.jtb.data(), &async1.cost);
-  fused->submitLinearSystem(kX, async2.jtj.data(), async2.jtb.data(), &async2.cost);
-  fused->wait();
-  EXPECT_TRUE(sameBits(async1.jtj, expected.jtj));
-  EXPECT_TRUE(sameBits(async2.jtj, expected.jtj));
-  EXPECT_TRUE(sameBits(async2.cost, expected.cost));
 }
 
 TEST(FusedCost, OptimizerMatchesTheSeparateCostsWithFewerLaunches) {
@@ -233,8 +223,8 @@ TEST(FusedCost, IsBitIdenticalAtAnyThreadCount) {
 TEST(FusedCost, CostsWithoutElementsAreSkipped) {
   const Data data = makeData(500, kTruth, 17);
   const auto context = makeContext(0);
-  const auto curve =
-      std::make_shared<Curve>(data.input.data(), data.observations.data(), 500, 2, 2, kParams, CurveModel{}, 0, context);
+  const auto curve = std::make_shared<Curve>(data.input.data(), data.observations.data(), 500, 2, 2, kParams,
+                                             CurveModel{}, 0, context);
   const auto empty =
       std::make_shared<Curve>(data.input.data(), data.observations.data(), 0, 2, 2, kParams, CurveModel{}, 0, context);
   const System expected = sumOfParts({curve.get(), empty.get()}, kX);
@@ -255,10 +245,10 @@ TEST(FusedCost, CostsWithoutElementsAreSkipped) {
 
 TEST(FusedCost, RejectsCostsOfDifferentContextsOrSpaces) {
   const Data data = makeData(100, kTruth, 19);
-  const auto a =
-      std::make_shared<Curve>(data.input.data(), data.observations.data(), 100, 2, 2, kParams, CurveModel{}, 0, makeContext(0));
-  const auto b =
-      std::make_shared<Curve>(data.input.data(), data.observations.data(), 100, 2, 2, kParams, CurveModel{}, 0, makeContext(0));
+  const auto a = std::make_shared<Curve>(data.input.data(), data.observations.data(), 100, 2, 2, kParams, CurveModel{},
+                                         0, makeContext(0));
+  const auto b = std::make_shared<Curve>(data.input.data(), data.observations.data(), 100, 2, 2, kParams, CurveModel{},
+                                         0, makeContext(0));
   EXPECT_THROW((FusedCost<double, Curve, Curve>(a, b)), std::invalid_argument);
   EXPECT_THROW((FusedCost<double, Curve, Curve>(a, nullptr)), std::invalid_argument);
 }

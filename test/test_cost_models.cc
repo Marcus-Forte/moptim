@@ -1,11 +1,11 @@
 // How AnalyticalCost treats the model it evaluates (possibly on several threads): const and
-// non-const member functions, move-only models, fixed-size Eigen members, references to host data, the
+// non-const member functions, move-only models, fixed-size Eigen members, references to external data, the
 // lifetime of the copies, and the evaluations an evaluation dispatches.
 #include <gtest/gtest.h>
 
 #include <Eigen/Dense>
-#include <cstddef>
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <random>
@@ -24,9 +24,7 @@ namespace {
 
 constexpr size_t kParams = 2;
 
-std::shared_ptr<ExecutionContext> makeContext(size_t threads) {
-  return std::make_shared<ExecutionContext>(threads);
-}
+std::shared_ptr<ExecutionContext> makeContext(size_t threads) { return std::make_shared<ExecutionContext>(threads); }
 
 struct Data {
   std::vector<double> input;
@@ -106,14 +104,14 @@ struct ScratchModel {
 
 }  // namespace
 
-TEST(CostModels, NonConstModelIsCopiedPerWorkItem) {
+TEST(CostModels, NonConstModelIsCopiedPerWorker) {
   const Data data = makeData(kManyElements);
   for (const size_t threads : {size_t{1}, size_t{3}, size_t{0}}) {
     SCOPED_TRACE(testing::Message() << "threads=" << threads);
     ScratchModel model;
     model.a = 1.25;
-    AnalyticalCost<ScratchModel, double> cost(data.input.data(), data.observations.data(), kManyElements, 1, 1,
-                                              kParams, model, 0, makeContext(threads));
+    AnalyticalCost<ScratchModel, double> cost(data.input.data(), data.observations.data(), kManyElements, 1, 1, kParams,
+                                              model, 0, makeContext(threads));
     expectMatchesLine(cost, data, 1.25);
   }
 }
@@ -174,10 +172,10 @@ TEST(CostModels, MoveOnlyConstModelIsShared) {
   expectMatchesLine(cost, data, 0.8);
 }
 
-TEST(CostModels, MoveOnlyMutableModelRunsOnOneWorkItem) {
+TEST(CostModels, MoveOnlyMutableModelRunsOnOneWorker) {
   const Data data = makeData(kManyElements);
-  AnalyticalCost<MoveOnlyMutableModel, double> cost(data.input.data(), data.observations.data(), kManyElements, 1,
-                                                    1, kParams, MoveOnlyMutableModel(0.8), 0, makeContext(0));
+  AnalyticalCost<MoveOnlyMutableModel, double> cost(data.input.data(), data.observations.data(), kManyElements, 1, 1,
+                                                    kParams, MoveOnlyMutableModel(0.8), 0, makeContext(0));
   expectMatchesLine(cost, data, 0.8);
 }
 
@@ -185,7 +183,7 @@ namespace {
 
 // ─── Fixed-size Eigen members ────────────────────────────────────────────────────────────────────
 
-// 4x4 and 4-vector members set from x on the host and read by the workers.
+// 4x4 and 4-vector members set from x on the calling thread and read by the workers.
 struct EigenMembersModel {
   Eigen::Matrix4d transform = Eigen::Matrix4d::Identity();
   Eigen::Vector4d offset = Eigen::Vector4d::Zero();
@@ -223,7 +221,7 @@ TEST(CostModels, EigenMembers) {
 
 namespace {
 
-// ─── A reference to host data ────────────────────────────────────────────────────────────────────
+// ─── A reference to external data ────────────────────────────────────────────────────────────────────
 
 class ReferenceModel {
  public:
@@ -246,11 +244,11 @@ class ReferenceModel {
 
 }  // namespace
 
-TEST(CostModels, ModelHoldingAReferenceToHostData) {
+TEST(CostModels, ModelHoldingAReferenceToExternalData) {
   const std::vector<double> table{1.5};
   const Data data = makeData(kManyElements);
-  AnalyticalCost<ReferenceModel, double> cost(data.input.data(), data.observations.data(), kManyElements, 1, 1,
-                                              kParams, ReferenceModel(table), 0, makeContext(0));
+  AnalyticalCost<ReferenceModel, double> cost(data.input.data(), data.observations.data(), kManyElements, 1, 1, kParams,
+                                              ReferenceModel(table), 0, makeContext(0));
   expectMatchesLine(cost, data, 1.5);
 }
 
@@ -265,9 +263,7 @@ struct Counters {
 };
 
 // The copies of an evaluation are made by several threads at once.
-void bump(int& counter) {
-  std::atomic_ref<int>(counter).fetch_add(1, std::memory_order_relaxed);
-}
+void bump(int& counter) { std::atomic_ref<int>(counter).fetch_add(1, std::memory_order_relaxed); }
 
 struct CountingBase {
   explicit CountingBase(Counters* c) : counters(c) { bump(counters->constructed); }
@@ -313,10 +309,10 @@ TEST(CostModels, EveryConstructedModelIsDestroyedOnce) {
   const auto context = makeContext(3);
   // Workers of the evaluation: kManyElements has many partitions, so three threads give three workers
   // (one without oneTBB).
-  const int work_groups = ExecutionContext::parallelAvailable() ? 3 : 1;
+  const int workers = ExecutionContext::parallelAvailable() ? 3 : 1;
   {
-    AnalyticalCost<MutableCountingModel, double> cost(data.input.data(), data.observations.data(), kManyElements, 1,
-                                                      1, kParams, MutableCountingModel(&counters), 0, context);
+    AnalyticalCost<MutableCountingModel, double> cost(data.input.data(), data.observations.data(), kManyElements, 1, 1,
+                                                      kParams, MutableCountingModel(&counters), 0, context);
     const double x[kParams] = {0.7, -0.3};
     double jtj[kParams * kParams];
     double jtb[kParams];
@@ -325,7 +321,7 @@ TEST(CostModels, EveryConstructedModelIsDestroyedOnce) {
     cost.computeLinearSystem(x, jtj, jtb, value);
     const int after_one = counters.copied;
     // Each worker copies the model once per evaluation.
-    EXPECT_EQ(after_one, work_groups);
+    EXPECT_EQ(after_one, workers);
     EXPECT_EQ(counters.destroyed, counters.constructed - 1) << "all the copies of the launch are gone, the model lives";
 
     cost.computeCost(x);
@@ -385,8 +381,8 @@ TEST(CostModels, OneLaunchPerEvaluation) {
   for (const size_t n : {size_t{1}, size_t{7}, size_t{1500}, kManyElements}) {
     SCOPED_TRACE(testing::Message() << "elements=" << n);
     const Data data = makeData(n);
-    AnalyticalCost<LineModel, double> cost(data.input.data(), data.observations.data(), n, 1, 1, kParams,
-                                           LineModel{}, 0, context);
+    AnalyticalCost<LineModel, double> cost(data.input.data(), data.observations.data(), n, 1, 1, kParams, LineModel{},
+                                           0, context);
     cost.setWeights(std::vector<double>(n, 2.0));
     cost.setLossFunction(std::make_shared<HuberLoss<double>>(1.0));
     const double x[kParams] = {0.7, -0.3};
@@ -437,8 +433,8 @@ class CustomLoss : public LossFunction<double> {
 
 TEST(CostModels, CustomLossIsRejected) {
   const Data data = makeData(10);
-  AnalyticalCost<LineModel, double> cost(data.input.data(), data.observations.data(), 10, 1, 1, kParams, LineModel{},
-                                         0, makeContext(1));
+  AnalyticalCost<LineModel, double> cost(data.input.data(), data.observations.data(), 10, 1, 1, kParams, LineModel{}, 0,
+                                         makeContext(1));
   EXPECT_THROW(cost.setLossFunction(std::make_shared<CustomLoss>()), std::invalid_argument);
   // The built-ins and removing the loss are fine.
   EXPECT_NO_THROW(cost.setLossFunction(std::make_shared<TrivialLoss<double>>()));
@@ -462,8 +458,8 @@ TEST(CostModels, LossScaleChangesTakeEffect) {
   const double narrow = adapted.computeCost(x);
   EXPECT_LT(narrow, wide);
 
-  AnalyticalCost<LineModel, double> fresh(data.input.data(), data.observations.data(), 2000, 1, 1, kParams,
-                                          LineModel{}, 0, makeContext(2));
+  AnalyticalCost<LineModel, double> fresh(data.input.data(), data.observations.data(), 2000, 1, 1, kParams, LineModel{},
+                                          0, makeContext(2));
   fresh.setLossFunction(std::make_shared<HuberLoss<double>>(0.1));
   EXPECT_EQ(narrow, fresh.computeCost(x));
 
@@ -479,34 +475,33 @@ namespace {
 constexpr double kNumericalTolerance = 1e-5;
 }  // namespace
 
-TEST(NumericalCostModels, NonConstModelIsCopiedPerWorkItem) {
+TEST(NumericalCostModels, NonConstModelIsCopiedPerWorker) {
   const Data data = makeData(kManyElements);
   for (const size_t threads : {size_t{1}, size_t{3}, size_t{0}}) {
     SCOPED_TRACE(testing::Message() << "threads=" << threads);
     ScratchModel model;
     model.a = 1.25;
-    NumericalCostCentral<ScratchModel, double> central(data.input.data(), data.observations.data(), kManyElements, 1,
-                                                       1, kParams, model, 0, makeContext(threads));
+    NumericalCostCentral<ScratchModel, double> central(data.input.data(), data.observations.data(), kManyElements, 1, 1,
+                                                       kParams, model, 0, makeContext(threads));
     expectMatchesLine(central, data, 1.25, kNumericalTolerance);
-    NumericalCostForwardEuler<ScratchModel, double> forward(data.input.data(), data.observations.data(),
-                                                            kManyElements, 1, 1, kParams, model, 0,
-                                                            makeContext(threads));
+    NumericalCostForwardEuler<ScratchModel, double> forward(data.input.data(), data.observations.data(), kManyElements,
+                                                            1, 1, kParams, model, 0, makeContext(threads));
     expectMatchesLine(forward, data, 1.25, kNumericalTolerance);
   }
 }
 
 TEST(NumericalCostModels, EigenMembers) {
   const Data data = makeData(5000);
-  NumericalCostCentral<EigenMembersModel, double> cost(data.input.data(), data.observations.data(), 5000, 1, 1,
-                                                       kParams, EigenMembersModel{}, 0, makeContext(0));
+  NumericalCostCentral<EigenMembersModel, double> cost(data.input.data(), data.observations.data(), 5000, 1, 1, kParams,
+                                                       EigenMembersModel{}, 0, makeContext(0));
   expectMatchesLine(cost, data, 1.0, kNumericalTolerance);
 }
 
-TEST(NumericalCostModels, ModelHoldingAReferenceToHostData) {
+TEST(NumericalCostModels, ModelHoldingAReferenceToExternalData) {
   const std::vector<double> table{1.5};
   const Data data = makeData(kManyElements);
-  NumericalCostForwardEuler<ReferenceModel, double> cost(data.input.data(), data.observations.data(), kManyElements,
-                                                         1, 1, kParams, ReferenceModel(table), 0, makeContext(0));
+  NumericalCostForwardEuler<ReferenceModel, double> cost(data.input.data(), data.observations.data(), kManyElements, 1,
+                                                         1, kParams, ReferenceModel(table), 0, makeContext(0));
   expectMatchesLine(cost, data, 1.5, kNumericalTolerance);
 }
 
@@ -518,13 +513,13 @@ void checkModelCounts() {
   constexpr size_t kModels = 1 + kPointsPerParam * kParams;
   const auto context = makeContext(3);
   // Workers of an evaluation: three threads give three workers for this many partitions (one without oneTBB).
-  const int kWorkItems = ExecutionContext::parallelAvailable() ? 3 : 1;
+  const int kWorkers = ExecutionContext::parallelAvailable() ? 3 : 1;
   const Data data = makeData(kManyElements);
   Counters counters;
   const auto alive = [&] { return counters.constructed - counters.destroyed; };
   {
-    CostT<MutableCountingModel, double> cost(data.input.data(), data.observations.data(), kManyElements, 1, 1,
-                                             kParams, MutableCountingModel(&counters), 0, context);
+    CostT<MutableCountingModel, double> cost(data.input.data(), data.observations.data(), kManyElements, 1, 1, kParams,
+                                             MutableCountingModel(&counters), 0, context);
     EXPECT_EQ(alive(), 1) << "nothing is built before the first evaluation";
     const double x[kParams] = {0.7, -0.3};
     double jtj[kParams * kParams];
@@ -533,12 +528,12 @@ void checkModelCounts() {
 
     cost.computeLinearSystem(x, jtj, jtb, value);
     EXPECT_EQ(alive(), static_cast<int>(kModels));
-    EXPECT_EQ(counters.copied, static_cast<int>(kModels - 1) + kWorkItems * static_cast<int>(kModels));
+    EXPECT_EQ(counters.copied, static_cast<int>(kModels - 1) + kWorkers * static_cast<int>(kModels));
 
     const int copied = counters.copied;
     cost.computeCost(x);
     EXPECT_EQ(alive(), static_cast<int>(kModels));
-    EXPECT_EQ(counters.copied, copied + kWorkItems);
+    EXPECT_EQ(counters.copied, copied + kWorkers);
 
     cost.computeLinearSystem(x, jtj, jtb, value);
     EXPECT_EQ(alive(), static_cast<int>(kModels)) << "no model is built again";
@@ -546,16 +541,17 @@ void checkModelCounts() {
   EXPECT_EQ(counters.destroyed, counters.constructed);
 }
 
-TEST(NumericalCostModels, EveryConstructedModelIsDestroyedOnceForward) { checkModelCounts<NumericalCostForwardEuler, 1>(); }
+TEST(NumericalCostModels, EveryConstructedModelIsDestroyedOnceForward) {
+  checkModelCounts<NumericalCostForwardEuler, 1>();
+}
 TEST(NumericalCostModels, EveryConstructedModelIsDestroyedOnceCentral) { checkModelCounts<NumericalCostCentral, 2>(); }
 
-TEST(NumericalCostModels, ConstModelIsNeverCopiedPerWorkItem) {
+TEST(NumericalCostModels, ConstModelIsNeverCopiedPerWorker) {
   const Data data = makeData(kManyElements);
   Counters counters;
   {
-    NumericalCostCentral<ConstCountingModel, double> cost(data.input.data(), data.observations.data(), kManyElements,
-                                                          1, 1, kParams, ConstCountingModel(&counters), 0,
-                                                          makeContext(3));
+    NumericalCostCentral<ConstCountingModel, double> cost(data.input.data(), data.observations.data(), kManyElements, 1,
+                                                          1, kParams, ConstCountingModel(&counters), 0, makeContext(3));
     const double x[kParams] = {0.7, -0.3};
     double jtj[kParams * kParams];
     double jtb[kParams];

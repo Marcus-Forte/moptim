@@ -56,10 +56,10 @@ LineDataset makeLineDatasetWithOutliers() {
 TEST(RobustCost, HuberLossResistsOutliersBetterThanPlainLeastSquares) {
   const LineDataset data = makeLineDatasetWithOutliers();
 
-  auto plain_cost = std::make_shared<AnalyticalCost<LineModel, double>>(
-      data.input.data(), data.observations.data(), data.input.size(), 1, 1, 2);
-  auto robust_cost = std::make_shared<AnalyticalCost<LineModel, double>>(
-      data.input.data(), data.observations.data(), data.input.size(), 1, 1, 2);
+  auto plain_cost = std::make_shared<AnalyticalCost<LineModel, double>>(data.input.data(), data.observations.data(),
+                                                                        data.input.size(), 1, 1, 2);
+  auto robust_cost = std::make_shared<AnalyticalCost<LineModel, double>>(data.input.data(), data.observations.data(),
+                                                                         data.input.size(), 1, 1, 2);
   robust_cost->setLossFunction(std::make_shared<HuberLoss<double>>(1.0));
 
   LevenbergMarquardt<double> plain_solver(2);
@@ -86,8 +86,8 @@ TEST(RobustCost, HuberLossResistsOutliersBetterThanPlainLeastSquares) {
 TEST(RobustCost, CauchyLossAlsoResistsOutliers) {
   const LineDataset data = makeLineDatasetWithOutliers();
 
-  auto robust_cost = std::make_shared<AnalyticalCost<LineModel, double>>(
-      data.input.data(), data.observations.data(), data.input.size(), 1, 1, 2);
+  auto robust_cost = std::make_shared<AnalyticalCost<LineModel, double>>(data.input.data(), data.observations.data(),
+                                                                         data.input.size(), 1, 1, 2);
   robust_cost->setLossFunction(std::make_shared<CauchyLoss<double>>(1.0));
 
   LevenbergMarquardt<double> solver(2);
@@ -104,8 +104,8 @@ TEST(RobustCost, ScalarWeightsMatchUniformInformationMatrix) {
   std::vector<double> weights(data.input.size(), 1.0);
   weights[0] = 4.0;  // trust the first point more
 
-  auto cost_weights = std::make_shared<AnalyticalCost<LineModel, double>>(
-      data.input.data(), data.observations.data(), data.input.size(), 1, 1, 2);
+  auto cost_weights = std::make_shared<AnalyticalCost<LineModel, double>>(data.input.data(), data.observations.data(),
+                                                                          data.input.size(), 1, 1, 2);
   cost_weights->setWeights(weights);
 
   std::vector<Eigen::MatrixXd> information(data.input.size(), Eigen::MatrixXd::Identity(1, 1));
@@ -131,12 +131,12 @@ TEST(RobustCost, ScalarWeightsMatchUniformInformationMatrix) {
 TEST(RobustCost, WeightsScaleCostQuadratically) {
   const LineDataset data = makeLineDatasetWithOutliers();
 
-  auto unweighted = std::make_shared<AnalyticalCost<LineModel, double>>(
-      data.input.data(), data.observations.data(), data.input.size(), 1, 1, 2);
+  auto unweighted = std::make_shared<AnalyticalCost<LineModel, double>>(data.input.data(), data.observations.data(),
+                                                                        data.input.size(), 1, 1, 2);
 
   std::vector<double> weights(data.input.size(), 2.0);
-  auto weighted = std::make_shared<AnalyticalCost<LineModel, double>>(
-      data.input.data(), data.observations.data(), data.input.size(), 1, 1, 2);
+  auto weighted = std::make_shared<AnalyticalCost<LineModel, double>>(data.input.data(), data.observations.data(),
+                                                                      data.input.size(), 1, 1, 2);
   weighted->setWeights(weights);
 
   Eigen::VectorXd x{{0.5, 0.5}};

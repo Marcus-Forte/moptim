@@ -29,17 +29,8 @@ struct LossDescriptor {
 
 namespace detail {
 
-template <class T>
-T lossSqrt(T v) {
-  return std::sqrt(v);
-}
-template <class T>
-T lossLog(T v) {
-  return std::log(v);
-}
-
 /// The formula of one built-in loss, selected at compile time. The built-ins' evaluate() call it
-/// directly (no switch on a descriptor in the hot loops of the costs); evaluateLoss() dispatches to it.
+/// directly; the costs go through evaluateLoss(), which switches on the descriptor for each element.
 template <LossKind Kind, class T>
 inline void evaluateKnownLoss(T p0, T p1, T squared_norm, T out[3]) {
   if constexpr (Kind == LossKind::Trivial) {
@@ -54,7 +45,7 @@ inline void evaluateKnownLoss(T p0, T p1, T squared_norm, T out[3]) {
       out[1] = T{1};
       out[2] = T{0};
     } else {
-      const T sqrt_s = lossSqrt(squared_norm);
+      const T sqrt_s = std::sqrt(squared_norm);
       out[0] = T{2} * delta * sqrt_s - delta_sq;
       out[1] = delta / sqrt_s;
       out[2] = -delta / (T{2} * squared_norm * sqrt_s);
@@ -63,7 +54,7 @@ inline void evaluateKnownLoss(T p0, T p1, T squared_norm, T out[3]) {
     const T scale_sq = p0;
     const T sum = scale_sq + squared_norm;
     const T inv_sum = T{1} / sum;
-    out[0] = scale_sq * lossLog(sum / scale_sq);
+    out[0] = scale_sq * std::log(sum / scale_sq);
     out[1] = scale_sq * inv_sum;
     out[2] = -scale_sq * inv_sum * inv_sum;
   } else {
@@ -119,8 +110,8 @@ void evaluateLoss(const LossDescriptor<T>& descriptor, T squared_norm, T out[3])
  * jacobian rows are scaled by sqrt(rho'(s)), and rho(s) is accumulated as the
  * cost contribution of that element instead of the raw s. This is the same
  * scheme used by e.g. KISS-ICP's Geman-McClure weighting. rho''(s) is
- * reported for completeness / potential second-order corrections but is not
- * used by the CPU costs at this time.
+ * reported for completeness / potential second-order corrections; the costs do
+ * not use it.
  */
 template <class T>
 class LossFunction {
@@ -140,10 +131,7 @@ class TrivialLoss : public LossFunction<T> {
   void evaluate(T squared_norm, T out[3]) const override {
     detail::evaluateKnownLoss<LossKind::Trivial>(T{}, T{}, squared_norm, out);
   }
-  LossDescriptor<T> descriptor() const override { return describe(); }
-
- private:
-  static LossDescriptor<T> describe() { return {LossKind::Trivial, T{}, T{}}; }
+  LossDescriptor<T> descriptor() const override { return {LossKind::Trivial, T{}, T{}}; }
 };
 
 /**
@@ -166,11 +154,9 @@ class HuberLoss : public LossFunction<T> {
   void evaluate(T squared_norm, T out[3]) const override {
     detail::evaluateKnownLoss<LossKind::Huber>(delta_, delta_sq_, squared_norm, out);
   }
-  LossDescriptor<T> descriptor() const override { return describe(); }
+  LossDescriptor<T> descriptor() const override { return {LossKind::Huber, delta_, delta_sq_}; }
 
  private:
-  LossDescriptor<T> describe() const { return {LossKind::Huber, delta_, delta_sq_}; }
-
   T delta_;
   T delta_sq_;
 };
@@ -191,11 +177,9 @@ class CauchyLoss : public LossFunction<T> {
   void evaluate(T squared_norm, T out[3]) const override {
     detail::evaluateKnownLoss<LossKind::Cauchy>(scale_sq_, T{}, squared_norm, out);
   }
-  LossDescriptor<T> descriptor() const override { return describe(); }
+  LossDescriptor<T> descriptor() const override { return {LossKind::Cauchy, scale_sq_, T{}}; }
 
  private:
-  LossDescriptor<T> describe() const { return {LossKind::Cauchy, scale_sq_, T{}}; }
-
   T scale_sq_;
 };
 
@@ -215,11 +199,9 @@ class GemanMcClureLoss : public LossFunction<T> {
   void evaluate(T squared_norm, T out[3]) const override {
     detail::evaluateKnownLoss<LossKind::GemanMcClure>(kappa_, T{}, squared_norm, out);
   }
-  LossDescriptor<T> descriptor() const override { return describe(); }
+  LossDescriptor<T> descriptor() const override { return {LossKind::GemanMcClure, kappa_, T{}}; }
 
  private:
-  LossDescriptor<T> describe() const { return {LossKind::GemanMcClure, kappa_, T{}}; }
-
   T kappa_;
 };
 

@@ -1,5 +1,5 @@
-// The asynchronous cost interface (submit*/wait), the optimizers' use of it, and speculative linear
-// systems in Levenberg-Marquardt. Every comparison between the two ways of running is bitwise.
+// Speculative linear systems in Levenberg-Marquardt. Every comparison between a run with and one without
+// them is bitwise.
 #include <gtest/gtest.h>
 
 #include <Eigen/Dense>
@@ -13,10 +13,8 @@
 #include "manifold_models.hh"
 #include "moptim/AnalyticalCost.hh"
 #include "moptim/ExecutionContext.hh"
-#include "moptim/GaussNewton.hh"
 #include "moptim/LevenbergMarquardt.hh"
 #include "moptim/NumericalCostCentral.hh"
-#include "moptim/NumericalCostForwardEuler.hh"
 #include "moptim/Observer.hh"
 
 using namespace moptim;
@@ -67,9 +65,7 @@ Data makeData(size_t n, const double* truth, unsigned seed) {
   return data;
 }
 
-std::shared_ptr<ExecutionContext> makeContext(size_t threads) {
-  return std::make_shared<ExecutionContext>(threads);
-}
+std::shared_ptr<ExecutionContext> makeContext(size_t threads) { return std::make_shared<ExecutionContext>(threads); }
 
 template <class T>
 bool sameBits(const T& a, const T& b) {
@@ -80,157 +76,6 @@ bool sameBits(const std::vector<double>& a, const std::vector<double>& b) {
   return a.size() == b.size() && std::memcmp(a.data(), b.data(), a.size() * sizeof(double)) == 0;
 }
 
-struct System {
-  std::vector<double> jtj = std::vector<double>(kParams * kParams, 7.0);
-  std::vector<double> jtb = std::vector<double>(kParams, 7.0);
-  double cost = 7.0;
-};
-
-const double kX[kParams] = {0.3, -0.7, 0.2, 1.1};
-
-}  // namespace
-
-// ─── submit / wait ───────────────────────────────────────────────────────────────────────────────
-
-TEST(AsyncCost, SubmitAndWaitEqualCompute) {
-  const double truth[kParams] = {0.5, -0.4, 0.1, 0.9};
-  const Data data = makeData(5000, truth, 3);
-  const auto shared = makeContext(0);
-
-  for (const bool separate_contexts : {false, true}) {
-    SCOPED_TRACE(testing::Message() << "separate_contexts=" << separate_contexts);
-    const auto context = [&] { return separate_contexts ? makeContext(0) : shared; };
-    AnalyticalCost<CurveModel, double> analytical(data.input.data(), data.observations.data(), 5000, 2, 2, kParams,
-                                                  CurveModel{}, 0, context());
-    NumericalCostCentral<CurveModel, double> central(data.input.data(), data.observations.data(), 5000, 2, 2, kParams,
-                                                     CurveModel{}, 0, context());
-    NumericalCostForwardEuler<CurveModel, double> forward(data.input.data(), data.observations.data(), 5000, 2, 2,
-                                                          kParams, CurveModel{}, 0, context());
-    forward.setWeights(std::vector<double>(5000, 1.5));
-    forward.setLossFunction(std::make_shared<HuberLoss<double>>(1.0));
-    ICost<double>* costs[] = {&analytical, &central, &forward};
-
-    System expected[3];
-    double expected_cost[3];
-    for (int i = 0; i < 3; ++i) {
-      costs[i]->computeLinearSystem(kX, expected[i].jtj.data(), expected[i].jtb.data(), expected[i].cost);
-      expected_cost[i] = costs[i]->computeCost(kX);
-    }
-
-    // All the systems in flight at once, then all the costs.
-    System got[3];
-    for (int i = 0; i < 3; ++i) {
-      costs[i]->submitLinearSystem(kX, got[i].jtj.data(), got[i].jtb.data(), &got[i].cost);
-    }
-    for (int i = 0; i < 3; ++i) costs[i]->wait();
-    for (int i = 0; i < 3; ++i) {
-      EXPECT_TRUE(sameBits(got[i].jtj, expected[i].jtj)) << i;
-      EXPECT_TRUE(sameBits(got[i].jtb, expected[i].jtb)) << i;
-      EXPECT_TRUE(sameBits(got[i].cost, expected[i].cost)) << i;
-    }
-
-    double got_cost[3] = {-1, -1, -1};
-    for (int i = 0; i < 3; ++i) costs[i]->submitCost(kX, &got_cost[i]);
-    for (int i = 0; i < 3; ++i) costs[i]->wait();
-    for (int i = 0; i < 3; ++i) EXPECT_TRUE(sameBits(got_cost[i], expected_cost[i])) << i;
-
-    for (int i = 0; i < 3; ++i) costs[i]->wait();  // nothing pending: harmless
-  }
-}
-
-TEST(AsyncCost, SubmitCountsOneLaunchAndXMayBeReused) {
-  const double truth[kParams] = {0.5, -0.4, 0.1, 0.9};
-  const Data data = makeData(2000, truth, 4);
-  const auto context = makeContext(0);
-  AnalyticalCost<CurveModel, double> cost(data.input.data(), data.observations.data(), 2000, 2, 2, kParams,
-                                          CurveModel{}, 0, context);
-  System reference;
-  cost.computeLinearSystem(kX, reference.jtj.data(), reference.jtb.data(), reference.cost);
-
-  double x[kParams] = {kX[0], kX[1], kX[2], kX[3]};
-  System system;
-  const uint64_t before = context->launches();
-  cost.submitLinearSystem(x, system.jtj.data(), system.jtb.data(), &system.cost);
-  EXPECT_EQ(context->launches(), before + 1);
-  for (double& entry : x) entry = 99.0;  // x is read at submit
-  cost.wait();
-  EXPECT_EQ(context->launches(), before + 1);
-  EXPECT_TRUE(sameBits(system.jtj, reference.jtj));
-  EXPECT_TRUE(sameBits(system.cost, reference.cost));
-}
-
-// Calling anything on a cost with an evaluation outstanding completes that one first.
-TEST(AsyncCost, ANewCallCompletesThePendingOne) {
-  const double truth[kParams] = {0.5, -0.4, 0.1, 0.9};
-  const Data data = makeData(2000, truth, 5);
-  AnalyticalCost<CurveModel, double> cost(data.input.data(), data.observations.data(), 2000, 2, 2, kParams,
-                                          CurveModel{}, 0, makeContext(0));
-  const double other[kParams] = {0.1, 0.2, 0.3, 0.4};
-  System reference_x, reference_other;
-  cost.computeLinearSystem(kX, reference_x.jtj.data(), reference_x.jtb.data(), reference_x.cost);
-  cost.computeLinearSystem(other, reference_other.jtj.data(), reference_other.jtb.data(), reference_other.cost);
-
-  System first, second;
-  cost.submitLinearSystem(kX, first.jtj.data(), first.jtb.data(), &first.cost);
-  cost.submitLinearSystem(other, second.jtj.data(), second.jtb.data(), &second.cost);  // completes `first`
-  EXPECT_TRUE(sameBits(first.jtj, reference_x.jtj));
-  EXPECT_TRUE(sameBits(first.cost, reference_x.cost));
-  cost.wait();
-  EXPECT_TRUE(sameBits(second.jtj, reference_other.jtj));
-
-  double pending_cost = -1.0;
-  cost.submitCost(kX, &pending_cost);
-  const double direct = cost.computeCost(other);  // completes the submitted cost, then evaluates
-  EXPECT_TRUE(sameBits(pending_cost, reference_x.cost));
-  EXPECT_TRUE(sameBits(direct, reference_other.cost));
-}
-
-TEST(AsyncCost, NoElementsAreWrittenAtSubmit) {
-  const auto context = makeContext(0);
-  AnalyticalCost<CurveModel, double> cost(nullptr, nullptr, 0, 2, 2, kParams, CurveModel{}, 0, context);
-  System system;
-  cost.submitLinearSystem(kX, system.jtj.data(), system.jtb.data(), &system.cost);
-  EXPECT_EQ(system.cost, 0.0);
-  EXPECT_EQ(system.jtb[0], 0.0);
-  double value = 5.0;
-  cost.submitCost(kX, &value);
-  EXPECT_EQ(value, 0.0);
-  cost.wait();
-  EXPECT_EQ(context->launches(), 0u);
-}
-
-TEST(AsyncCost, DestroyingACostWithAPendingEvaluationIsSafe) {
-  const double truth[kParams] = {0.5, -0.4, 0.1, 0.9};
-  const Data data = makeData(20000, truth, 6);
-  System system;
-  {
-    AnalyticalCost<CurveModel, double> cost(data.input.data(), data.observations.data(), 20000, 2, 2, kParams,
-                                            CurveModel{}, 0, makeContext(0));
-    cost.submitLinearSystem(kX, system.jtj.data(), system.jtb.data(), &system.cost);
-  }
-  SUCCEED();
-}
-
-// ─── The optimizers over several costs ───────────────────────────────────────────────────────────
-
-namespace {
-
-/// Hides the asynchronous overrides of a cost: submit/wait fall back to the synchronous defaults.
-class SyncOnly : public ICost<double> {
- public:
-  explicit SyncOnly(std::shared_ptr<ICost<double>> inner)
-      : ICost<double>(inner->inputDim(), inner->observationDim(), inner->paramDim(), inner->numElements(),
-                      inner->activeParamDim()),
-        inner_(std::move(inner)) {}
-  double computeCost(const double* x) override { return inner_->computeCost(x); }
-  void computeLinearSystem(const double* x, double* jtj, double* jtb, double& cost) override {
-    inner_->computeLinearSystem(x, jtj, jtb, cost);
-  }
-
- private:
-  std::shared_ptr<ICost<double>> inner_;
-};
-
 struct OptRun {
   std::vector<double> x;
   Status status;
@@ -239,7 +84,8 @@ struct OptRun {
 };
 
 bool sameRun(const OptRun& a, const OptRun& b) {
-  return sameBits(a.x, b.x) && a.status == b.status && a.iterations == b.iterations && sameBits(a.final_cost, b.final_cost);
+  return sameBits(a.x, b.x) && a.status == b.status && a.iterations == b.iterations &&
+         sameBits(a.final_cost, b.final_cost);
 }
 
 struct Problem {
@@ -252,18 +98,13 @@ Problem makeProblem() {
   return {makeData(3000, truth, 8), makeData(900, truth, 9)};
 }
 
-std::vector<std::shared_ptr<ICost<double>>> makeCosts(const Problem& p, const std::shared_ptr<ExecutionContext>& ctx,
-                                                      bool sync_only) {
+std::vector<std::shared_ptr<ICost<double>>> makeCosts(const Problem& p, const std::shared_ptr<ExecutionContext>& ctx) {
   auto a = std::make_shared<AnalyticalCost<CurveModel, double>>(p.first.input.data(), p.first.observations.data(), 3000,
                                                                 2, 2, kParams, CurveModel{}, 0, ctx);
   auto b = std::make_shared<NumericalCostCentral<CurveModel, double>>(
       p.second.input.data(), p.second.observations.data(), 900, 2, 2, kParams, CurveModel{}, 0, ctx);
   b->setWeights(std::vector<double>(900, 0.5));
-  std::vector<std::shared_ptr<ICost<double>>> costs{a, b};
-  if (sync_only) {
-    for (auto& cost : costs) cost = std::make_shared<SyncOnly>(cost);
-  }
-  return costs;
+  return {a, b};
 }
 
 template <class Optimizer>
@@ -273,32 +114,6 @@ OptRun runOptimizer(Optimizer& optimizer, std::vector<double> x) {
 }
 
 }  // namespace
-
-TEST(AsyncOptimizer, SeveralCostsGiveTheSameBitsAsTheSynchronousPath) {
-  const Problem problem = makeProblem();
-  const auto context = makeContext(0);
-  for (const bool gauss_newton : {false, true}) {
-    SCOPED_TRACE(testing::Message() << "gauss_newton=" << gauss_newton);
-    OptRun runs[2];
-    for (const bool sync_only : {false, true}) {
-      const auto costs = makeCosts(problem, context, sync_only);
-      if (gauss_newton) {
-        GaussNewton<double> solver(kParams);
-        for (const auto& cost : costs) solver.addCost(cost);
-        solver.setMaxIterations(8);
-        runs[sync_only] = runOptimizer(solver, problem.start);
-      } else {
-        LevenbergMarquardt<double> solver(kParams);
-        for (const auto& cost : costs) solver.addCost(cost);
-        solver.setMaxIterations(20);
-        runs[sync_only] = runOptimizer(solver, problem.start);
-      }
-    }
-    EXPECT_TRUE(sameRun(runs[0], runs[1]));
-  }
-}
-
-// ─── Speculative linear systems ──────────────────────────────────────────────────────────────────
 
 namespace {
 
@@ -326,7 +141,7 @@ TEST(SpeculativeLM, SameBitsAndFewerLaunches) {
   const auto context = makeContext(0);
   SpeculationOutcome outcome[2];
   for (const bool speculative : {false, true}) {
-    const auto costs = makeCosts(problem, context, false);
+    const auto costs = makeCosts(problem, context);
     LevenbergMarquardt<double> solver(kParams);
     for (const auto& cost : costs) solver.addCost(cost);
     solver.setMaxIterations(20);
@@ -339,8 +154,7 @@ TEST(SpeculativeLM, SameBitsAndFewerLaunches) {
   }
   EXPECT_TRUE(sameRun(outcome[0].run, outcome[1].run));
   EXPECT_GT(outcome[0].run.iterations, 3u);
-  EXPECT_LT(outcome[1].launches, outcome[0].launches)
-      << "off " << outcome[0].launches << " on " << outcome[1].launches;
+  EXPECT_LT(outcome[1].launches, outcome[0].launches) << "off " << outcome[0].launches << " on " << outcome[1].launches;
   // One linear system per iteration that uses one, either way, with the same cost.
   EXPECT_EQ(outcome[0].recorder.systems.size(), outcome[1].recorder.systems.size());
   for (size_t i = 0; i < std::min(outcome[0].recorder.systems.size(), outcome[1].recorder.systems.size()); ++i) {
@@ -385,8 +199,8 @@ TEST(SpeculativeLM, RejectedTrialsGiveTheSameBits) {
     Recorder recorders[2];
     for (const bool speculative : {false, true}) {
       LevenbergMarquardt<double> solver(2);
-      solver.addCost(std::make_shared<AnalyticalCost<ExpModel, double>>(t.data(), y.data(), 300, 1, 1, 2,
-                                                                         ExpModel{}, 0, context));
+      solver.addCost(
+          std::make_shared<AnalyticalCost<ExpModel, double>>(t.data(), y.data(), 300, 1, 1, 2, ExpModel{}, 0, context));
       solver.setMaxIterations(25);
       solver.setSpeculativeLinearSystems(speculative);
       solver.setObserver(&recorders[speculative]);
